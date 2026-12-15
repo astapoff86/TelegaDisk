@@ -1,0 +1,731 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
+  <title>ТелегаДиск</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- ===================== ЭКРАН ПЕРЕПОДКЛЮЧЕНИЯ ===================== -->
+  <section id="scr-reconnect" class="auth-screen hidden">
+    <div class="auth-container">
+      <div class="w-card">
+        <div style="display:flex;align-items:center;gap:14px">
+          <img src="../assets/icon.png" alt="" style="width:40px;height:40px;border-radius:8px">
+          <div style="flex:1;min-width:0">
+            <div class="setting-title strong" id="rec-titulo">Подключение к Telegram...</div>
+            <div class="setting-desc" id="rec-detalhe">Проверка сохранённой сессии и канала хранилища.</div>
+          </div>
+          <span class="win-spinner"></span>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
+          <button class="btn" id="btn-rec-proxy">Настроить прокси</button>
+          <button class="btn" id="btn-usar-outra">Войти в другой аккаунт</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== ЭКРАН ВХОДА В TELEGRAM ===================== -->
+  <section id="scr-login" class="auth-screen hidden">
+    <div class="auth-container">
+      <div class="auth-header">
+        <img src="../assets/icon.png" alt="">
+        <div>
+          <h1>ТелегаДиск</h1>
+          <p>Виртуальный диск в Проводнике Windows на базе Telegram</p>
+        </div>
+      </div>
+
+      <div id="login-err" class="infobar err hidden">
+        <div class="infobar-body"><span id="login-err-txt" class="selectable"></span></div>
+      </div>
+
+      <div class="w-card" id="login-card-main">
+        <div id="login-tabs" class="seg-tabs">
+          <button class="seg-tab active" data-ltab="qr">Вход по QR-коду</button>
+          <button class="seg-tab" data-ltab="phone">По номеру телефона</button>
+        </div>
+
+        <!-- QR -->
+        <div id="pane-qr">
+          <div class="qr-frame" id="qr-box">
+            <span class="win-spinner" id="qr-wait"></span>
+            <img id="qr-img" class="hidden" alt="QR-код входа">
+          </div>
+          <div style="font-size:12.5px;color:var(--text-secondary);line-height:18px;text-align:center">
+            Откройте Telegram на телефоне: <b>Настройки → Устройства → Подключить устройство</b> и наведите камеру на код.
+          </div>
+        </div>
+
+        <!-- Номер телефона -->
+        <div id="pane-phone" class="hidden">
+          <div class="field-group">
+            <label class="field-label" for="in-phone">Номер телефона в международном формате</label>
+            <input id="in-phone" type="tel" placeholder="+7 900 000-00-00">
+          </div>
+          <button class="btn btn-accent" id="btn-code" style="width:100%">Получить код подтверждения</button>
+        </div>
+
+        <!-- Код -->
+        <div id="pane-code" class="hidden">
+          <div class="field-group">
+            <label class="field-label" for="in-code" id="code-hint">Код, отправленный в приложение Telegram</label>
+            <input id="in-code" type="text" inputmode="numeric" placeholder="12345">
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="btn" id="btn-back-phone">Назад</button>
+            <button class="btn btn-accent" id="btn-signin" style="flex:1">Подтвердить</button>
+          </div>
+        </div>
+
+        <!-- Пароль 2FA -->
+        <div id="pane-pw" class="hidden">
+          <div class="field-group">
+            <label class="field-label" for="in-pw">Облачный пароль двухэтапной аутентификации (2FA)</label>
+            <input id="in-pw" type="password" placeholder="Введите пароль">
+          </div>
+          <button class="btn btn-accent" id="btn-pw" style="width:100%">Войти</button>
+        </div>
+      </div>
+
+      <!-- Быстрые сетевые настройки прямо на экране входа -->
+      <div class="w-group" style="margin-top:8px">
+        <div class="w-group-row">
+          <div class="setting-left">
+            <div class="setting-text">
+              <div class="setting-title">Прокси-сервер (SOCKS5 / MTProto)</div>
+              <div class="setting-desc" id="login-proxy-status">Прямое подключение</div>
+            </div>
+          </div>
+          <button class="btn btn-sm" id="btn-toggle-login-proxy">Настроить</button>
+        </div>
+        <div id="login-proxy-panel" class="w-group-sub hidden">
+          <div class="field-group">
+            <label class="field-label">Быстрый импорт из ссылки (tg://proxy или tg://socks)</label>
+            <div style="display:flex;gap:6px">
+              <input id="lp-link" type="text" placeholder="tg://proxy?server=...&port=...&secret=..." style="flex:1">
+              <button class="btn btn-sm" id="btn-lp-link">Применить</button>
+            </div>
+          </div>
+          <div class="form-grid-2" style="margin-bottom:8px">
+            <select id="lp-type">
+              <option value="socks5">SOCKS5</option>
+              <option value="mtproto">MTProto Proxy</option>
+              <option value="socks4">SOCKS4</option>
+            </select>
+            <input id="lp-port" type="number" placeholder="Порт (1080)">
+          </div>
+          <div class="field-group">
+            <input id="lp-host" type="text" placeholder="Адрес прокси-сервера (IP или домен)">
+          </div>
+          <div id="lp-auth-socks" class="form-grid-2" style="margin-bottom:10px">
+            <input id="lp-user" type="text" placeholder="Логин (необязательно)">
+            <input id="lp-pass" type="password" placeholder="Пароль">
+          </div>
+          <div id="lp-auth-mt" class="field-group hidden">
+            <input id="lp-secret" type="text" class="mono" placeholder="MTProto Secret (hex или base64)">
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px">
+            <button class="btn btn-sm" id="btn-lp-off">Отключить прокси</button>
+            <button class="btn btn-sm btn-accent" id="btn-lp-save">Сохранить прокси</button>
+          </div>
+        </div>
+
+        <div class="w-group-row">
+          <div class="setting-left">
+            <div class="setting-text">
+              <div class="setting-title">Ключ Telegram API</div>
+              <div class="setting-desc" id="login-api-status">Используется встроенный ключ API</div>
+            </div>
+          </div>
+          <button class="btn btn-sm" id="btn-toggle-login-api">Изменить</button>
+        </div>
+        <div id="login-api-panel" class="w-group-sub hidden">
+          <div class="form-grid-2" style="grid-template-columns:140px 1fr;margin-bottom:8px">
+            <input id="login-api-id" type="text" inputmode="numeric" placeholder="API ID (цифры)">
+            <input id="login-api-hash" type="password" placeholder="API Hash (32 симв.)">
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <span style="font-size:11.5px;color:var(--text-secondary)">Ключи выдаются на my.telegram.org</span>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-sm hidden" id="btn-reset-login-api">Сбросить</button>
+              <button class="btn btn-sm btn-accent" id="btn-save-login-api">Сохранить</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== ГЛАВНОЕ ОКНО WINDOWS 11 ===================== -->
+  <main id="scr-main" class="shell hidden">
+    <!-- Левая панель навигации -->
+    <aside class="nav-pane">
+      <div class="app-brand">
+        <img src="../assets/icon.png" alt="">
+        <div>
+          <div class="app-brand-title">ТелегаДиск</div>
+          <div class="app-brand-sub" id="nav-drive-hint">Не подключён</div>
+        </div>
+      </div>
+
+      <div class="user-tile">
+        <div class="user-avatar" id="u-avatar">Т</div>
+        <div class="user-meta">
+          <div style="display:flex;align-items:center;gap:6px">
+            <div class="user-name" id="u-name">—</div>
+            <span id="u-premium" class="tag-subtle hidden" title="Поддержка частей до 4 ГБ">Premium</span>
+          </div>
+          <div class="user-sub" id="u-sub">Канал «ТелегаДиск»</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-page="drive">
+          <svg class="ic" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><line x1="2" y1="10" x2="14" y2="10"/><circle cx="11.5" cy="11.5" r="1" fill="currentColor" stroke="none"/></svg>
+          <span>Диск</span>
+        </button>
+        <button class="nav-item" data-page="search">
+          <svg class="ic" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><line x1="10.4" y1="10.4" x2="14" y2="14"/></svg>
+          <span>Поиск файлов</span>
+        </button>
+        <button class="nav-item" data-page="vault">
+          <svg class="ic" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+          <span>Сейф</span>
+          <span id="nav-vault-badge" class="nav-badge hidden">Заблок.</span>
+        </button>
+        <button class="nav-item" data-page="backups">
+          <svg class="ic" viewBox="0 0 16 16"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/><path d="M8 7v4M6.3 8.7 8 7l1.7 1.7"/></svg>
+          <span>Резервные копии</span>
+        </button>
+        <button class="nav-item" data-page="chats">
+          <svg class="ic" viewBox="0 0 16 16"><path d="M3 3.5h10A1.5 1.5 0 0 1 14.5 5v5A1.5 1.5 0 0 1 13 11.5H6l-3.5 2.5v-2.5H3A1.5 1.5 0 0 1 1.5 10V5A1.5 1.5 0 0 1 3 3.5z"/></svg>
+          <span>Чаты и каналы</span>
+        </button>
+        <button class="nav-item" data-page="trash">
+          <svg class="ic" viewBox="0 0 16 16"><path d="M3 4.5h10M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M4.5 4.5l.6 8.5a1 1 0 0 0 1 1h3.8a1 1 0 0 0 1-1l.6-8.5"/></svg>
+          <span>Корзина</span>
+          <span id="nav-trash-badge" class="nav-badge hidden">0</span>
+        </button>
+      </nav>
+
+      <div class="nav-spacer"></div>
+      <div class="nav-sep"></div>
+      <button class="nav-item" data-page="settings">
+        <svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>
+        <span>Параметры</span>
+      </button>
+    </aside>
+
+    <!-- Правая область контента -->
+    <div class="content-pane">
+      <div class="page-wrap">
+
+        <!-- Глобальный InfoBar ошибок -->
+        <div id="global-err" class="infobar err hidden">
+          <div class="infobar-body">
+            <svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><line x1="8" y1="5" x2="8" y2="8.5"/><circle cx="8" cy="11" r="0.6" fill="currentColor"/></svg>
+            <span id="global-err-txt" class="selectable"></span>
+          </div>
+          <button class="btn-link" id="btn-close-err">Скрыть</button>
+        </div>
+
+        <!-- Предупреждение WinFsp -->
+        <div id="winfsp-bar" class="infobar warn hidden">
+          <div class="infobar-body">
+            <svg class="ic" viewBox="0 0 16 16"><path d="M8 2 1.5 13.5h13z"/><line x1="8" y1="6.5" x2="8" y2="9.8"/><circle cx="8" cy="11.6" r="0.6" fill="currentColor"/></svg>
+            <div>
+              <b>Базовый режим Windows (до 50 МБ на файл).</b> Установите драйвер WinFsp для снятия лимита размера файлов и ускорения работы диска.
+            </div>
+          </div>
+          <button class="btn btn-sm" id="btn-winfsp">Установить WinFsp</button>
+        </div>
+
+        <!-- ===================== СТРАНИЦА 1: ДИСК ===================== -->
+        <section id="page-drive" class="page-sec">
+          <div class="page-header">
+            <h2 class="page-title">Диск</h2>
+            <div class="status-pill" id="speed-pill">
+              <span class="status-dot" id="drive-dot"></span>
+              <span id="drive-pill-txt">Отключён</span>
+            </div>
+          </div>
+
+          <div class="w-card">
+            <div class="drive-hero">
+              <div class="drive-hero-left">
+                <div class="drive-glyph"><img src="../assets/icon.png" alt=""></div>
+                <div>
+                  <div class="drive-title" id="drv-headline">Виртуальный диск отключён</div>
+                  <div class="drive-meta" id="drv-subline">Выберите свободную букву и подключите диск к Проводнику Windows.</div>
+                </div>
+              </div>
+              <div class="setting-right">
+                <select id="sel-letter" aria-label="Буква диска"></select>
+                <button class="btn btn-accent" id="btn-mount">Подключить</button>
+                <button class="btn hidden" id="btn-open">Открыть в Проводнике</button>
+                <button class="btn hidden" id="btn-unmount">Отключить</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="stats-strip">
+            <div class="stat-tile">
+              <div class="stat-tile-label">Объём данных</div>
+              <div class="stat-tile-val" id="st-bytes">0 Б</div>
+            </div>
+            <div class="stat-tile">
+              <div class="stat-tile-label">Файлов в индексе</div>
+              <div class="stat-tile-val" id="st-files">0</div>
+            </div>
+            <div class="stat-tile">
+              <div class="stat-tile-label">Папок</div>
+              <div class="stat-tile-val" id="st-dirs">0</div>
+            </div>
+            <div class="stat-tile">
+              <div class="stat-tile-label">Макс. часть файла</div>
+              <div class="stat-tile-val" id="st-part">1,9 ГБ</div>
+            </div>
+          </div>
+
+          <div class="section-label">Режим работы диска</div>
+          <div class="card-stack">
+            <div class="w-card">
+              <div class="setting-row">
+                <div class="setting-left">
+                  <div class="setting-icon">
+                    <svg class="ic ic-20" viewBox="0 0 16 16"><path d="M8 1.8 2.5 4v4.2c0 3.2 2.3 5.4 5.5 6.3 3.2-.9 5.5-3.1 5.5-6.3V4z"/></svg>
+                  </div>
+                  <div class="setting-text">
+                    <div class="setting-title">Режим «Только чтение»</div>
+                    <div class="setting-desc">Блокирует изменение и удаление файлов через Проводник (защита от случайного удаления и программ-шифровальщиков)</div>
+                  </div>
+                </div>
+                <label class="win-switch-wrap">
+                  <span class="win-switch-label" id="lbl-ro">Выкл.</span>
+                  <span class="win-switch"><input type="checkbox" id="chk-ro"><span></span></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="w-card">
+              <div class="setting-row">
+                <div class="setting-left">
+                  <div class="setting-icon">
+                    <svg class="ic ic-20" viewBox="0 0 16 16"><path d="M3 8a5 5 0 0 1 8.5-3.5L13 6M13 3v3h-3M13 8a5 5 0 0 1-8.5 3.5L3 10M3 13v-3h3"/></svg>
+                  </div>
+                  <div class="setting-text">
+                    <div class="setting-title">Синхронизация индекса между компьютерами</div>
+                    <div class="setting-desc" id="drv-sync-desc">Индекс автоматически сохраняется в приватном канале Telegram</div>
+                  </div>
+                </div>
+                <div class="setting-right">
+                  <button class="btn btn-sm" id="btn-check-remote">Проверить изменения</button>
+                  <button class="btn btn-sm" id="btn-backup-now">Сохранить индекс</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="transfers-sec" class="hidden">
+            <div class="section-label" id="transfers-title">Активные передачи</div>
+            <div class="w-card" id="transfers-list"></div>
+          </div>
+        </section>
+
+        <!-- ===================== СТРАНИЦА 2: МГНОВЕННЫЙ ПОИСК ===================== -->
+        <section id="page-search" class="page-sec hidden">
+          <div class="page-header">
+            <div>
+              <h2 class="page-title">Поиск файлов</h2>
+              <p class="page-subtitle">Мгновенный поиск по локальному индексу диска без обращения к сети</p>
+            </div>
+          </div>
+
+          <div class="w-card compact">
+            <div style="display:flex;gap:8px;align-items:center">
+              <input id="search-q" type="text" placeholder="Введите часть имени файла или папки..." style="flex:1">
+              <button class="btn" id="btn-search-clear">Сбросить</button>
+            </div>
+            <div class="filter-bar" id="search-cats">
+              <button class="chip-btn active" data-cat="Все">Все</button>
+              <button class="chip-btn" data-cat="Документы">Документы</button>
+              <button class="chip-btn" data-cat="Фото">Фото</button>
+              <button class="chip-btn" data-cat="Видео">Видео</button>
+              <button class="chip-btn" data-cat="Музыка">Музыка</button>
+              <button class="chip-btn" data-cat="Архивы">Архивы</button>
+              <button class="chip-btn" data-cat="Программы">Программы</button>
+              <button class="chip-btn" data-cat="Папки">Папки</button>
+            </div>
+          </div>
+
+          <div class="section-label" id="search-count-lbl">Недавние файлы</div>
+          <div class="list-box" id="search-results"></div>
+        </section>
+
+        <!-- ===================== СТРАНИЦА 3: СЕЙФ AES-256-GCM ===================== -->
+        <section id="page-vault" class="page-sec hidden">
+          <div class="page-header">
+            <div>
+              <h2 class="page-title">Сейф</h2>
+              <p class="page-subtitle">Клиентское шифрование AES-256-GCM для папки «/Сейф» до отправки в Telegram</p>
+            </div>
+          </div>
+
+          <!-- Не настроен -->
+          <div id="vault-setup-card" class="w-card hidden">
+            <div class="setting-title strong" style="margin-bottom:4px">Создание зашифрованного Сейфа</div>
+            <div class="setting-desc" style="margin-bottom:16px">
+              Все файлы внутри папки <b>\Сейф</b> шифруются на вашем компьютере алгоритмом AES-256-GCM (блоки по 64 КБ) с маскировкой имён и структуры папок. Без мастер-пароля прочитать их невозможно даже при доступе к аккаунту Telegram.
+            </div>
+            <div class="form-grid-2" style="grid-template-columns:1fr 1fr;margin-bottom:10px">
+              <div class="field-group" style="margin:0">
+                <label class="field-label" for="v-pw1">Мастер-пароль (не менее 6 символов)</label>
+                <input id="v-pw1" type="password" placeholder="Введите пароль">
+              </div>
+              <div class="field-group" style="margin:0">
+                <label class="field-label" for="v-pw2">Подтверждение пароля</label>
+                <input id="v-pw2" type="password" placeholder="Повторите пароль">
+              </div>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;margin-bottom:14px;font-size:13px;cursor:pointer">
+              <input type="checkbox" class="win-check" id="v-setup-rem">
+              <span>Запомнить ключ на этом ПК (защищено системным хранилищем Windows DPAPI)</span>
+            </label>
+            <button class="btn btn-accent" id="btn-vault-create">Создать Сейф</button>
+          </div>
+
+          <!-- Заблокирован -->
+          <div id="vault-locked-card" class="w-card hidden">
+            <div class="setting-row" style="margin-bottom:14px">
+              <div class="setting-left">
+                <div class="setting-icon">
+                  <svg class="ic ic-20" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+                </div>
+                <div class="setting-text">
+                  <div class="setting-title strong">Сейф заблокирован</div>
+                  <div class="setting-desc">Файлы и имена внутри папки \Сейф скрыты до ввода мастер-пароля</div>
+                </div>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;margin-bottom:10px">
+              <input id="v-unlock-pw" type="password" placeholder="Мастер-пароль Сейфа" style="flex:1">
+              <button class="btn btn-accent" id="btn-vault-unlock">Разблокировать</button>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-secondary);cursor:pointer">
+              <input type="checkbox" class="win-check" id="v-unlock-rem">
+              <span>Автоматически разблокировать при входе на этом компьютере</span>
+            </label>
+          </div>
+
+          <!-- Разблокирован -->
+          <div id="vault-open-card" class="w-card hidden">
+            <div class="setting-row">
+              <div class="setting-left">
+                <div class="setting-icon" style="color:var(--ok-fg)">
+                  <svg class="ic ic-20" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V4.8a2.5 2.5 0 0 1 4.8-.8"/></svg>
+                </div>
+                <div class="setting-text">
+                  <div class="setting-title strong">Сейф разблокирован (\Сейф)</div>
+                  <div class="setting-desc" id="vault-stats-txt">Файлов в Сейфе: 0</div>
+                </div>
+              </div>
+              <div class="setting-right">
+                <button class="btn" id="btn-vault-open-dir">Открыть в Проводнике</button>
+                <button class="btn" id="btn-vault-lock">Заблокировать</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================== СТРАНИЦА 4: РЕЗЕРВНЫЕ КОПИИ ПАПОК ПК ===================== -->
+        <section id="page-backups" class="page-sec hidden">
+          <div class="page-header">
+            <div>
+              <h2 class="page-title">Резервные копии</h2>
+              <p class="page-subtitle">Автоматическое зеркалирование выбранных папок компьютера в «/Резервные копии»</p>
+            </div>
+            <div class="setting-right">
+              <button class="btn" id="btn-bkp-run-all">Скопировать все сейчас</button>
+              <button class="btn btn-accent" id="btn-bkp-add">Добавить папку</button>
+            </div>
+          </div>
+
+          <div id="bkp-prog-card" class="infobar info hidden">
+            <div class="infobar-body" style="align-items:center">
+              <span class="win-spinner"></span>
+              <div style="flex:1;min-width:0">
+                <div style="font-weight:600" id="bkp-prog-title">Выполняется резервное копирование...</div>
+                <div style="font-size:12px;color:var(--text-secondary)" id="bkp-prog-sub"></div>
+              </div>
+            </div>
+            <button class="btn btn-sm" id="btn-bkp-cancel">Остановить</button>
+          </div>
+
+          <div class="list-box" id="bkp-list"></div>
+        </section>
+
+        <!-- ===================== СТРАНИЦА 5: ЧАТЫ И КАНАЛЫ ===================== -->
+        <section id="page-chats" class="page-sec hidden">
+          <div class="page-header">
+            <div>
+              <h2 class="page-title">Чаты и каналы</h2>
+              <p class="page-subtitle">Импорт медиафайлов и документов из диалогов Telegram по категориям без повторной загрузки</p>
+            </div>
+            <div class="setting-right">
+              <button class="btn btn-accent" id="btn-sync-now">Синхронизировать сейчас</button>
+            </div>
+          </div>
+
+          <div id="sync-prog-bar" class="infobar info hidden">
+            <div class="infobar-body" style="align-items:center">
+              <span class="win-spinner"></span>
+              <span id="sync-prog-txt">Сканирование сообщений...</span>
+            </div>
+          </div>
+
+          <div class="w-card" style="margin-bottom:12px">
+            <div class="setting-row">
+              <div class="setting-text">
+                <div class="setting-title">Автоматическая синхронизация каждые 15 минут</div>
+                <div class="setting-desc" id="chats-summary-txt">Отметьте нужные чаты и каналы в списке ниже</div>
+              </div>
+              <label class="win-switch-wrap">
+                <span class="win-switch-label" id="lbl-sync-auto">Вкл.</span>
+                <span class="win-switch"><input type="checkbox" id="chk-sync-auto" checked><span></span></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="w-card compact" style="margin-bottom:8px">
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <input id="chat-busca" type="text" placeholder="Фильтр по названию чата или канала..." style="flex:1;min-width:200px">
+              <button class="btn btn-sm" id="btn-load-chats">Обновить список</button>
+              <button class="btn btn-sm" id="btn-mark-mine">Мои каналы</button>
+              <button class="btn btn-sm" id="btn-mark-none">Снять отметки</button>
+            </div>
+          </div>
+
+          <div class="list-box" id="chat-lista"></div>
+
+          <div id="pastas-ocultas-sec" class="hidden">
+            <div class="section-label">Отключённые папки-каналы в Telegram</div>
+            <div class="list-box" id="pastas-ocultas-lista"></div>
+          </div>
+        </section>
+
+        <!-- ===================== СТРАНИЦА 6: КОРЗИНА ===================== -->
+        <section id="page-trash" class="page-sec hidden">
+          <div class="page-header">
+            <div>
+              <h2 class="page-title">Корзина</h2>
+              <p class="page-subtitle">Файлы, удалённые через Проводник Windows, сохраняются здесь для быстрого восстановления</p>
+            </div>
+            <div class="setting-right">
+              <button class="btn btn-danger" id="btn-trash-empty">Очистить корзину</button>
+            </div>
+          </div>
+
+          <div class="w-card" style="margin-bottom:12px">
+            <div class="setting-row">
+              <div class="setting-text">
+                <div class="setting-title">Перемещать удаляемые в Проводнике файлы в Корзину</div>
+                <div class="setting-desc" id="trash-summary-txt">Автоматическая очистка старых элементов через 30 дней</div>
+              </div>
+              <label class="win-switch-wrap">
+                <span class="win-switch-label" id="lbl-trash-en">Вкл.</span>
+                <span class="win-switch"><input type="checkbox" id="chk-trash-en" checked><span></span></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="list-box" id="trash-list"></div>
+        </section>
+
+        <!-- ===================== СТРАНИЦА 7: ПАРАМЕТРЫ ===================== -->
+        <section id="page-settings" class="page-sec hidden">
+          <div class="page-header">
+            <h2 class="page-title">Параметры</h2>
+          </div>
+
+          <div class="section-label">Персонализация и запуск</div>
+          <div class="card-stack">
+            <div class="w-card">
+              <div class="setting-row">
+                <div class="setting-text">
+                  <div class="setting-title">Тема оформления приложения</div>
+                  <div class="setting-desc">Следует системному режиму Windows 11 или фиксируется вручную</div>
+                </div>
+                <select id="opt-theme">
+                  <option value="system">Системная Windows</option>
+                  <option value="light">Светлая</option>
+                  <option value="dark">Тёмная</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="w-card">
+              <div class="setting-row">
+                <div class="setting-text">
+                  <div class="setting-title">Автоматически подключать диск при запуске</div>
+                  <div class="setting-desc">Монтирует выбранную букву диска сразу после подключения к Telegram</div>
+                </div>
+                <label class="win-switch-wrap">
+                  <span class="win-switch"><input type="checkbox" id="opt-automount"><span></span></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="w-card">
+              <div class="setting-row">
+                <div class="setting-text">
+                  <div class="setting-title">Запускать вместе с Windows</div>
+                  <div class="setting-desc" id="hint-portable">Старт в свёрнутом виде в области уведомлений</div>
+                </div>
+                <label class="win-switch-wrap">
+                  <span class="win-switch"><input type="checkbox" id="opt-autostart"><span></span></span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-label">Сеть, скорость и кэш</div>
+          <div class="card-stack">
+            <div class="w-group">
+              <div class="w-group-row">
+                <div class="setting-text">
+                  <div class="setting-title">Прокси-сервер (SOCKS5 / MTProto)</div>
+                  <div class="setting-desc" id="cfg-proxy-desc">Прямое подключение к серверам Telegram</div>
+                </div>
+                <button class="btn btn-sm" id="btn-cfg-proxy-toggle">Изменить</button>
+              </div>
+              <div id="cfg-proxy-panel" class="w-group-sub hidden">
+                <div class="field-group">
+                  <label class="field-label">Импорт из ссылки tg://proxy или tg://socks</label>
+                  <div style="display:flex;gap:6px">
+                    <input id="cp-link" type="text" placeholder="tg://proxy?server=...&port=...&secret=..." style="flex:1">
+                    <button class="btn btn-sm" id="btn-cp-link">Применить ссылку</button>
+                  </div>
+                </div>
+                <div class="form-grid-2" style="margin-bottom:8px">
+                  <select id="cp-type">
+                    <option value="socks5">SOCKS5</option>
+                    <option value="mtproto">MTProto Proxy</option>
+                    <option value="socks4">SOCKS4</option>
+                  </select>
+                  <input id="cp-port" type="number" placeholder="Порт">
+                </div>
+                <div class="field-group">
+                  <input id="cp-host" type="text" placeholder="Адрес сервера (IP или домен)">
+                </div>
+                <div id="cp-auth-socks" class="form-grid-2" style="margin-bottom:10px">
+                  <input id="cp-user" type="text" placeholder="Логин (необязательно)">
+                  <input id="cp-pass" type="password" placeholder="Пароль">
+                </div>
+                <div id="cp-auth-mt" class="field-group hidden">
+                  <input id="cp-secret" type="text" class="mono" placeholder="MTProto Secret">
+                </div>
+                <div style="display:flex;justify-content:flex-end;gap:8px">
+                  <button class="btn btn-sm" id="btn-cp-off">Отключить прокси</button>
+                  <button class="btn btn-sm btn-accent" id="btn-cp-save">Сохранить и переподключить</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="w-card">
+              <div class="setting-row">
+                <div class="setting-text">
+                  <div class="setting-title">Ограничение скорости передачи</div>
+                  <div class="setting-desc">Позволяет не занимать весь домашний интернет-канал при фоновых загрузках</div>
+                </div>
+                <select id="opt-bw">
+                  <option value="0">Без ограничений</option>
+                  <option value="2">2 МБ/с</option>
+                  <option value="5">5 МБ/с</option>
+                  <option value="10">10 МБ/с</option>
+                  <option value="25">25 МБ/с</option>
+                  <option value="50">50 МБ/с</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="w-card">
+              <div class="setting-row">
+                <div class="setting-text">
+                  <div class="setting-title">Максимальный размер локального кэша диска</div>
+                  <div class="setting-desc">Старые временные блоки автоматически вытесняются при заполнении лимита</div>
+                </div>
+                <select id="opt-cache">
+                  <option value="2">2 ГБ</option>
+                  <option value="5">5 ГБ</option>
+                  <option value="10">10 ГБ</option>
+                  <option value="25">25 ГБ</option>
+                  <option value="50">50 ГБ</option>
+                  <option value="100">100 ГБ</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="w-card">
+              <div class="setting-row">
+                <div class="setting-text">
+                  <div class="setting-title">Эскизы фото и видео в Проводнике</div>
+                  <div class="setting-desc" id="desc-mini">Фоновая подготовка превью для мгновенного просмотра папок</div>
+                </div>
+                <div class="setting-right">
+                  <button class="btn btn-sm" id="btn-limpar-prev">Очистить кэш</button>
+                  <label class="win-switch-wrap">
+                    <span class="win-switch"><input type="checkbox" id="opt-mini"><span></span></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-label">Ключ Telegram API и аккаунт</div>
+          <div class="card-stack">
+            <div class="w-group">
+              <div class="w-group-row">
+                <div class="setting-text">
+                  <div class="setting-title">Ключ разработчика Telegram API (api_id / api_hash)</div>
+                  <div class="setting-desc" id="cfg-api-desc">Используется встроенный ключ API</div>
+                </div>
+                <button class="btn btn-sm hidden" id="btn-cfg-api-reset">Вернуть встроенный</button>
+              </div>
+              <div class="w-group-sub">
+                <div class="form-grid-2" style="grid-template-columns:160px 1fr auto;gap:8px">
+                  <input id="cfg-api-id" type="text" inputmode="numeric" placeholder="API ID">
+                  <input id="cfg-api-hash" type="password" placeholder="API Hash (my.telegram.org)">
+                  <button class="btn btn-accent" id="btn-cfg-api-save">Применить</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="w-card">
+              <div class="setting-row">
+                <div class="setting-text">
+                  <div class="setting-title">Локальная папка служебных данных и индекса</div>
+                  <div class="setting-desc mono selectable" id="cfg-datadir"></div>
+                </div>
+                <div class="setting-right">
+                  <button class="btn btn-sm" id="btn-open-datadir">Открыть папку</button>
+                  <button class="btn btn-sm btn-danger" id="btn-logout">Выйти из аккаунта</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-label">Журнал событий</div>
+          <div class="log-console" id="log-box"></div>
+        </section>
+
+      </div>
+    </div>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

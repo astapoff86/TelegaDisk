@@ -1,0 +1,773 @@
+/*
+ * ТелегаДиск v1.0 — нативная дизайн-система Windows 11 (WinUI 3 / Fluent 2).
+ * Палитра, радиусы (8px карточки, 4px элементы управления), отступы и контролы
+ * строго соответствуют приложению «Параметры» Windows 11 (Светлая и Тёмная темы + Mica).
+ */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-mica: #f3f3f3;
+  --bg-pane: transparent;
+  --card-bg: #fbfbfb;
+  --card-bg-secondary: #f6f6f6;
+  --card-stroke: rgba(0, 0, 0, 0.06);
+  --divider: rgba(0, 0, 0, 0.08);
+
+  --ctrl-bg: #ffffff;
+  --ctrl-bg-hover: #f9f9f9;
+  --ctrl-bg-active: #f2f2f2;
+  --ctrl-bg-disabled: rgba(249, 249, 249, 0.5);
+  --ctrl-stroke: rgba(0, 0, 0, 0.08);
+  --ctrl-stroke-bottom: rgba(0, 0, 0, 0.22);
+  --ctrl-strong-stroke: rgba(0, 0, 0, 0.45);
+
+  --subtle-hover: rgba(0, 0, 0, 0.038);
+  --subtle-selected: rgba(0, 0, 0, 0.06);
+  --subtle-pressed: rgba(0, 0, 0, 0.024);
+
+  --text-primary: #1a1a1a;
+  --text-secondary: #5c5c5c;
+  --text-tertiary: #767676;
+  --text-disabled: #a0a0a0;
+
+  --accent: #0067c0;
+  --accent-hover: #1975c5;
+  --accent-active: #3183ca;
+  --accent-text: #005fb8;
+  --on-accent: #ffffff;
+  --accent-subtle: rgba(0, 103, 192, 0.10);
+
+  --ok-fg: #0f7b0f;
+  --ok-bg: #dff6dd;
+  --ok-border: rgba(15, 123, 15, 0.22);
+  --warn-fg: #9d5d00;
+  --warn-bg: #fff4ce;
+  --warn-border: rgba(157, 93, 0, 0.24);
+  --err-fg: #c42b1c;
+  --err-bg: #fde7e9;
+  --err-border: rgba(196, 43, 28, 0.22);
+  --info-bg: #f0f6ff;
+  --info-border: rgba(0, 103, 192, 0.20);
+
+  --focus-ring: #005fb8;
+  --scrollbar-thumb: rgba(0, 0, 0, 0.24);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-mica: #202020;
+  --bg-pane: transparent;
+  --card-bg: #2b2b2b;
+  --card-bg-secondary: #252525;
+  --card-stroke: rgba(255, 255, 255, 0.075);
+  --divider: rgba(255, 255, 255, 0.085);
+
+  --ctrl-bg: #323232;
+  --ctrl-bg-hover: #3a3a3a;
+  --ctrl-bg-active: #292929;
+  --ctrl-bg-disabled: rgba(255, 255, 255, 0.04);
+  --ctrl-stroke: rgba(255, 255, 255, 0.09);
+  --ctrl-stroke-bottom: rgba(255, 255, 255, 0.14);
+  --ctrl-strong-stroke: rgba(255, 255, 255, 0.54);
+
+  --subtle-hover: rgba(255, 255, 255, 0.06);
+  --subtle-selected: rgba(255, 255, 255, 0.085);
+  --subtle-pressed: rgba(255, 255, 255, 0.04);
+
+  --text-primary: #ffffff;
+  --text-secondary: #c5c5c5;
+  --text-tertiary: #9a9a9a;
+  --text-disabled: #6d6d6d;
+
+  --accent: #60cdff;
+  --accent-hover: #58bdec;
+  --accent-active: #4faed8;
+  --accent-text: #60cdff;
+  --on-accent: #000000;
+  --accent-subtle: rgba(96, 205, 255, 0.14);
+
+  --ok-fg: #6ccb5f;
+  --ok-bg: #2d3b2b;
+  --ok-border: rgba(108, 203, 95, 0.25);
+  --warn-fg: #fce100;
+  --warn-bg: #3f351c;
+  --warn-border: rgba(252, 225, 0, 0.25);
+  --err-fg: #ff99a4;
+  --err-bg: #442726;
+  --err-border: rgba(255, 153, 164, 0.25);
+  --info-bg: #253340;
+  --info-border: rgba(96, 205, 255, 0.25);
+
+  --focus-ring: #60cdff;
+  --scrollbar-thumb: rgba(255, 255, 255, 0.24);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg-mica);
+  color: var(--text-primary);
+  font-family: 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  line-height: 20px;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
+
+.hidden { display: none !important; }
+.selectable { user-select: text; }
+.mono { font-family: 'Cascadia Mono', Consolas, monospace; }
+
+svg.ic {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+svg.ic-20 { width: 20px; height: 20px; }
+
+/* ===================== НАВИГАЦИЯ WINDOWS 11 (NavigationView) ===================== */
+.shell {
+  display: grid;
+  grid-template-columns: 256px 1fr;
+  height: 100vh;
+}
+
+.nav-pane {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 8px 12px 12px;
+  background: var(--bg-pane);
+  overflow-y: auto;
+}
+
+.app-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px 12px;
+}
+.app-brand img { width: 28px; height: 28px; border-radius: 6px; }
+.app-brand-title { font-size: 14px; font-weight: 600; line-height: 18px; }
+.app-brand-sub { font-size: 12px; color: var(--text-secondary); line-height: 16px; }
+
+.user-tile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-radius: 6px;
+  background: var(--subtle-pressed);
+}
+.user-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--ctrl-bg);
+  border: 1px solid var(--card-stroke);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.user-meta { min-width: 0; flex: 1; }
+.user-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.user-sub { font-size: 11.5px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.nav-list { display: flex; flex-direction: column; gap: 2px; }
+.nav-spacer { flex: 1; min-height: 12px; }
+.nav-sep { height: 1px; background: var(--divider); margin: 6px 8px; }
+
+.nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 36px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 80ms linear;
+}
+.nav-item:hover { background: var(--subtle-hover); }
+.nav-item:active { background: var(--subtle-pressed); }
+.nav-item.active {
+  background: var(--subtle-selected);
+  font-weight: 600;
+}
+.nav-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.nav-badge {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--text-secondary);
+  background: var(--ctrl-bg);
+  border: 1px solid var(--card-stroke);
+  padding: 0 6px;
+  border-radius: 10px;
+  line-height: 18px;
+}
+
+/* ===================== РАБОЧАЯ ОБЛАСТЬ СТРАНИЦ ===================== */
+.content-pane {
+  overflow-y: auto;
+  padding: 28px 36px 40px;
+}
+.page-wrap {
+  max-width: 880px;
+  margin: 0 auto;
+}
+.page-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.page-title {
+  font-family: 'Segoe UI Variable Display', 'Segoe UI Variable', 'Segoe UI', sans-serif;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 36px;
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+.page-subtitle {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.section-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 22px 0 8px;
+}
+.section-label:first-child { margin-top: 0; }
+
+/* ===================== КАРТОЧКИ НАСТРОЕК WINUI 3 (SettingsCard) ===================== */
+.card-stack { display: flex; flex-direction: column; gap: 4px; }
+
+.w-card {
+  background: var(--card-bg);
+  border: 1px solid var(--card-stroke);
+  border-radius: 8px;
+  padding: 16px 20px;
+}
+.w-card.compact { padding: 12px 16px; }
+
+/* Сквозная группа карточек (SettingsExpander style) */
+.w-group {
+  background: var(--card-bg);
+  border: 1px solid var(--card-stroke);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.w-group-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 20px;
+}
+.w-group-row + .w-group-row {
+  border-top: 1px solid var(--divider);
+}
+.w-group-sub {
+  background: var(--card-bg-secondary);
+  border-top: 1px solid var(--divider);
+  padding: 14px 20px;
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.setting-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  flex: 1;
+}
+.setting-icon {
+  width: 20px;
+  height: 20px;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.setting-text { min-width: 0; }
+.setting-title { font-size: 14px; font-weight: 400; color: var(--text-primary); line-height: 20px; }
+.setting-title.strong { font-weight: 600; }
+.setting-desc { font-size: 12px; color: var(--text-secondary); line-height: 16px; margin-top: 2px; }
+.setting-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* ===================== КНОПКИ, ПОЛЯ ВВОДА И КОМБОБОКСЫ WIN11 ===================== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 4px;
+  border: 1px solid var(--ctrl-stroke);
+  border-bottom-color: var(--ctrl-stroke-bottom);
+  background: var(--ctrl-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 80ms linear;
+}
+.btn:hover:not(:disabled) { background: var(--ctrl-bg-hover); }
+.btn:active:not(:disabled) { background: var(--ctrl-bg-active); border-bottom-color: var(--ctrl-stroke); color: var(--text-secondary); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+
+.btn-accent {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: rgba(0, 0, 0, 0.08);
+  border-bottom-color: rgba(0, 0, 0, 0.24);
+  font-weight: 500;
+}
+.btn-accent:hover:not(:disabled) { background: var(--accent-hover); }
+.btn-accent:active:not(:disabled) { background: var(--accent-active); color: var(--on-accent); opacity: 0.9; }
+
+.btn-danger { color: var(--err-fg); }
+.btn-sm { height: 28px; padding: 0 10px; font-size: 12.5px; }
+.btn-link {
+  background: transparent;
+  border: none;
+  color: var(--accent-text);
+  padding: 4px 8px;
+  height: auto;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.btn-link:hover { background: var(--subtle-hover); text-decoration: underline; }
+
+input[type="text"],
+input[type="password"],
+input[type="tel"],
+input[type="number"],
+select {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 4px;
+  border: 1px solid var(--ctrl-stroke);
+  border-bottom: 1px solid var(--ctrl-strong-stroke);
+  background: var(--ctrl-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13.5px;
+  outline: none;
+  user-select: text;
+}
+input:hover:not(:disabled),
+select:hover:not(:disabled) { background: var(--ctrl-bg-hover); }
+input:focus,
+select:focus {
+  background: var(--ctrl-bg);
+  border-bottom: 2px solid var(--accent);
+  padding-bottom: 0;
+}
+input::placeholder { color: var(--text-tertiary); }
+select { padding-right: 28px; cursor: pointer; }
+select option { background: var(--card-bg); color: var(--text-primary); }
+
+/* Нативный переключатель Windows 11 (ToggleSwitch) */
+.win-switch-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+.win-switch-label { font-size: 13px; color: var(--text-secondary); min-width: 34px; text-align: right; }
+.win-switch {
+  position: relative;
+  width: 40px;
+  height: 20px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.win-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+.win-switch span {
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  background: transparent;
+  border: 1px solid var(--ctrl-strong-stroke);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.win-switch span::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--ctrl-strong-stroke);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), width 100ms ease, background 120ms ease;
+}
+.win-switch input:checked + span {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.win-switch input:checked + span::after {
+  transform: translateX(20px);
+  background: var(--on-accent);
+}
+.win-switch:active span::after { width: 15px; }
+.win-switch:active input:checked + span::after { transform: translateX(17px); }
+.win-switch input:focus-visible + span { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+/* Нативный чекбокс Win11 */
+input[type="checkbox"].win-check {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  margin: 0;
+}
+
+/* ===================== INFOBAR (УВЕДОМЛЕНИЯ WINDOWS 11) ===================== */
+.infobar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 6px;
+  border: 1px solid var(--card-stroke);
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.infobar-body { display: flex; align-items: flex-start; gap: 12px; min-width: 0; flex: 1; }
+.infobar.info { background: var(--info-bg); border-color: var(--info-border); }
+.infobar.warn { background: var(--warn-bg); border-color: var(--warn-border); }
+.infobar.warn .ic { color: var(--warn-fg); }
+.infobar.err { background: var(--err-bg); border-color: var(--err-border); color: var(--err-fg); }
+.infobar.ok { background: var(--ok-bg); border-color: var(--ok-border); }
+.infobar.ok .ic { color: var(--ok-fg); }
+
+/* Статусные индикаторы (спокойные системные точки без свечения) */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+.status-dot.ok { background: var(--ok-fg); }
+.status-dot.warn { background: var(--warn-fg); }
+.status-dot.err { background: var(--err-fg); }
+
+.tag-subtle {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+/* ===================== КАРТОЧКА ДИСКА И ПЕРЕДАЧ ===================== */
+.drive-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.drive-hero-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.drive-glyph {
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  background: var(--card-bg-secondary);
+  border: 1px solid var(--card-stroke);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.drive-glyph img { width: 34px; height: 34px; }
+.drive-title { font-size: 18px; font-weight: 600; line-height: 24px; }
+.drive-meta { font-size: 12.5px; color: var(--text-secondary); margin-top: 2px; }
+
+.stats-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-top: 8px;
+}
+.stat-tile {
+  background: var(--card-bg);
+  border: 1px solid var(--card-stroke);
+  border-radius: 8px;
+  padding: 12px 16px;
+}
+.stat-tile-label { font-size: 12px; color: var(--text-secondary); }
+.stat-tile-val { font-size: 18px; font-weight: 600; margin-top: 4px; line-height: 24px; }
+
+/* Полоса прогресса Windows 11 */
+.win-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--divider);
+  overflow: hidden;
+}
+.win-progress > div {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 2px;
+  transition: width 180ms linear;
+}
+
+.transfer-item { padding: 10px 0; }
+.transfer-item + .transfer-item { border-top: 1px solid var(--divider); }
+.transfer-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+  margin-bottom: 6px;
+}
+.transfer-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); }
+.transfer-stats { color: var(--text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* ===================== ТАБЛИЦЫ И СПИСКИ (ПОИСК, КОРЗИНА, БЭКАП, ЧАТЫ) ===================== */
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 10px 0 12px;
+}
+.chip-btn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 4px;
+  border: 1px solid var(--card-stroke);
+  background: var(--card-bg);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.chip-btn:hover { background: var(--ctrl-bg-hover); color: var(--text-primary); }
+.chip-btn.active {
+  background: var(--accent-subtle);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.list-box {
+  background: var(--card-bg);
+  border: 1px solid var(--card-stroke);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+}
+.list-row + .list-row { border-top: 1px solid var(--divider); }
+.list-row:hover { background: var(--subtle-hover); }
+.list-main { min-width: 0; flex: 1; }
+.list-title {
+  font-size: 13.5px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.list-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.list-empty {
+  padding: 32px 20px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+/* ===================== ЭКРАН ВХОДА И ПЕРЕПОДКЛЮЧЕНИЯ ===================== */
+.auth-screen {
+  height: 100vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 36px 24px;
+}
+.auth-container {
+  width: 100%;
+  max-width: 480px;
+  margin: auto 0;
+}
+.auth-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+.auth-header img { width: 44px; height: 44px; border-radius: 10px; }
+.auth-header h1 {
+  font-family: 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
+  font-size: 22px;
+  font-weight: 600;
+  margin: 0;
+  line-height: 28px;
+}
+.auth-header p { margin: 2px 0 0; font-size: 12.5px; color: var(--text-secondary); }
+
+.seg-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  background: var(--card-bg-secondary);
+  border: 1px solid var(--card-stroke);
+  border-radius: 6px;
+  margin-bottom: 16px;
+}
+.seg-tab {
+  height: 30px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.seg-tab.active {
+  background: var(--ctrl-bg);
+  color: var(--text-primary);
+  font-weight: 600;
+  border: 1px solid var(--card-stroke);
+}
+
+.qr-frame {
+  width: 216px;
+  height: 216px;
+  margin: 8px auto 14px;
+  padding: 10px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid var(--card-stroke);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.qr-frame img { width: 196px; height: 196px; display: block; }
+
+.field-group { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.field-label { font-size: 12.5px; color: var(--text-secondary); }
+.form-grid-2 { display: grid; grid-template-columns: 1fr 130px; gap: 8px; }
+
+.log-console {
+  background: var(--card-bg-secondary);
+  border: 1px solid var(--card-stroke);
+  border-radius: 6px;
+  padding: 10px 12px;
+  max-height: 190px;
+  overflow-y: auto;
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 17px;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.win-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--divider);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: winspin 0.8s linear infinite;
+  display: inline-block;
+  flex-shrink: 0;
+}
+@keyframes winspin { to { transform: rotate(360deg); } }
+
+@media (max-width: 900px) {
+  .shell { grid-template-columns: 210px 1fr; }
+  .content-pane { padding: 20px 24px 32px; }
+  .stats-strip { grid-template-columns: repeat(2, 1fr); }
+}
