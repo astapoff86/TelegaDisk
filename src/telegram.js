@@ -250,13 +250,46 @@ class TelegramStorage {
   async uploadFile(localPath, displayName, caption, onProgress, ref) {
     const size = fs.statSync(localPath).size;
     const file = new CustomFile(displayName || path.basename(localPath), size, localPath);
-    const msg = await this.client.sendFile(ref ? this._peerDe(ref) : this.peer, {
-      file,
-      caption: (caption || '').slice(0, 1000),
-      forceDocument: true,
-      workers: 8,
-      progressCallback: onProgress ? (p) => onProgress(Number(p)) : undefined,
+    let idleTimer = null;
+    let absoluteTimer = null;
+    let timedOut = false;
+    const resetIdle = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        if (timedOut) return;
+        timedOut = true;
+        rejectUpload(new Error('Загрузка в Telegram остановилась без прогресса более 30 минут. Проверьте сеть и повторите передачу.'));
+        this.client.disconnect().catch(() => {});
+      }, 30 * 60 * 1000);
+    };
+    let rejectUpload = () => {};
+    const uploadPromise = new Promise((resolve, reject) => {
+      rejectUpload = reject;
+      resetIdle();
+      this.client.sendFile(ref ? this._peerDe(ref) : this.peer, {
+        file,
+        caption: (caption || '').slice(0, 1000),
+        forceDocument: true,
+        workers: 8,
+        progressCallback: (p) => {
+          resetIdle();
+          if (onProgress) onProgress(Number(p));
+        },
+      }).then(resolve).catch(reject);
     });
+    absoluteTimer = setTimeout(() => {
+      if (timedOut) return;
+      timedOut = true;
+      rejectUpload(new Error('Общая длительность загрузки превысила 2 часа. Повторите передачу позже.'));
+      this.client.disconnect().catch(() => {});
+    }, 2 * 60 * 60 * 1000);
+    let msg;
+    try {
+      msg = await uploadPromise;
+    } finally {
+      if (idleTimer) clearTimeout(idleTimer);
+      if (absoluteTimer) clearTimeout(absoluteTimer);
+    }
     this._msgCache.set((ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + msg.id, { msg, at: Date.now() });
     return { msgId: msg.id, size };
   }

@@ -383,19 +383,17 @@ function renderBackups(b) {
   show($('bkp-prog-card'), !!b.rodando);
   if (b.rodando && b.progresso) {
     const p = b.progresso;
-    const faseTxt = p.fase === 'enviando' ? `Отправка (${p.feitos || 0}/${p.total || 0}): ${p.arquivo || ''}` : 'Сканирование изменений...';
-    $('bkp-prog-title').textContent = `Резервное копирование «${p.jobName || ''}»`;
-    $('bkp-prog-sub').textContent = faseTxt;
+    $('bkp-prog-title').textContent = `Резервное копирование «${p.folderName || ''}»`;
+    $('bkp-prog-sub').textContent = `Отправка (${p.doneFiles || 0}/${p.totalFiles || 0}): ${p.file || ''}`;
   }
   const box = $('bkp-list');
-  const jobs = b.jobs || [];
+  const jobs = b.regras || [];
   $('btn-bkp-run-all').disabled = !jobs.length || !!b.rodando;
   if (!jobs.length) {
     box.innerHTML = '<div class="list-empty">Нет настроенных папок. Нажмите «Добавить папку», чтобы автоматически сохранять важные документы или рабочие проекты на ТелегаДиск.</div>';
     return;
   }
   const intOpts = [
-    [0, 'Вручную'],
     [30, 'Каждые 30 мин'],
     [60, 'Каждый час'],
     [360, 'Каждые 6 ч'],
@@ -404,13 +402,15 @@ function renderBackups(b) {
   box.innerHTML = jobs.map((j) => {
     const st = j.lastError
       ? `Ошибка: ${j.lastError}`
-      : j.lastRunAt
-        ? `Скопировано ${fmtRelTime(j.lastRunAt)} (файлов: ${j.lastCount || 0}, ${fmtBytes(j.lastBytes || 0)})`
+      : j.lastRun
+        ? `Скопировано ${fmtRelTime(j.lastRun)} (файлов обновлено: ${j.lastAdded || 0})`
         : 'Ещё не выполнялось';
     const selHtml = intOpts.map(([v, lbl]) => `<option value="${v}" ${Number(j.intervalMin) === v ? 'selected' : ''}>${lbl}</option>`).join('');
+    const name = j.localPath ? j.localPath.replace(/\\\\$/, '').split(/[/\\\\]/).pop() : 'Папка';
+    const dest = j.remotePath || '/Резервные копии';
     return `<div class="list-row">
       <div class="list-main">
-        <div class="list-title"><b>${escHtml(j.name)}</b> → <span class="mono" style="font-size:12px">${escHtml(j.destPath)}</span></div>
+        <div class="list-title"><b>${escHtml(name)}</b> → <span class="mono" style="font-size:12px">${escHtml(dest)}</span></div>
         <div class="list-sub">${escHtml(j.localPath)} · ${escHtml(st)}</div>
       </div>
       <div class="setting-right">

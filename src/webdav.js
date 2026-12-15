@@ -77,6 +77,21 @@ class DriveServer {
     this._bwBucket.lastAt = Date.now();
   }
 
+  async _uploadWithRetry(localPath, displayName, caption, onProgress, ref) {
+    let lastError;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        return await this.storage.uploadFile(localPath, displayName, caption, onProgress, ref);
+      } catch (err) {
+        lastError = err;
+        const text = String(err.message || err.errorMessage || '');
+        if (/прогресса|длительность загрузки/.test(text)) throw err;
+        if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
+      }
+    }
+    throw lastError;
+  }
+
   listen(port = 0) {
     return new Promise((resolve, reject) => {
       this.server = http.createServer((req, res) => this._handle(req, res).catch((e) => this._fail(res, e)));
@@ -388,7 +403,7 @@ class DriveServer {
           try {
             const { plainSize, cipherSize } = await cifrarArquivo(vKey, files[i], encFile);
             const blindName = `vault_${crypto.randomBytes(8).toString('hex')}.enc`;
-            const r = await this.storage.uploadFile(encFile, blindName, '🔒 #telegadisk-vault', (frac) => {
+            const r = await this._uploadWithRetry(encFile, blindName, '🔒 #telegadisk-vault', (frac) => {
               this._addProgress(tUp, sent + Math.round(frac * plainSize));
             }, null);
             sent += plainSize;
@@ -399,7 +414,7 @@ class DriveServer {
         } else {
           const partName = files.length > 1 ? `${name}.part${String(i + 1).padStart(3, '0')}` : name;
           const caption = `📁 ${p}${files.length > 1 ? ` (часть ${i + 1}/${files.length})` : ''}`;
-          const r = await this.storage.uploadFile(files[i], partName, caption, (frac) => {
+          const r = await this._uploadWithRetry(files[i], partName, caption, (frac) => {
             this._addProgress(tUp, sent + Math.round(frac * st.size));
           }, ref);
           sent += st.size;

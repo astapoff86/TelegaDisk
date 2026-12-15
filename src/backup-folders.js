@@ -82,6 +82,24 @@ class BackupPastas {
 
   cancelar() { if (this.rodando) this._cancelar = true; }
 
+  async _uploadWithRetry(localPath, displayName, caption, onProgress, canalRef) {
+    let lastError;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        return await this.e.tg.uploadFile(localPath, displayName, caption, onProgress, canalRef);
+      } catch (err) {
+        lastError = err;
+        const text = String(err.message || err.errorMessage || '');
+        if (/прогресса|длительность загрузки|Отменено/.test(text)) throw err;
+        if (attempt < 3) {
+          await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
+          if (this._cancelar) throw new Error('Отменено');
+        }
+      }
+    }
+    throw lastError;
+  }
+
   async _coletarArquivos(rootDir, rel = '', acum = []) {
     let entries;
     try { entries = await fsp.readdir(path.join(rootDir, rel), { withFileTypes: true }); }
@@ -150,7 +168,7 @@ class BackupPastas {
             const old = this.e.index.putFile(dest, { size: 0, parts: [], mtime: f.mtime });
             await this.e.apagarOrfas(old);
           } else if (f.size <= maxPart) {
-            const up = await this.e.tg.uploadFile(f.full, path.basename(dest), `📁 ${dest}`, null, canalRef);
+            const up = await this._uploadWithRetry(f.full, path.basename(dest), `📁 ${dest}`, null, canalRef);
             parts.push(canalRef ? { msgId: up.msgId, size: f.size, chat: canalRef, dono: true } : { msgId: up.msgId, size: f.size });
             const old = this.e.index.putFile(dest, { size: f.size, parts, mtime: f.mtime });
             await this.e.apagarOrfas(old);
@@ -176,7 +194,7 @@ class BackupPastas {
                 await new Promise((res) => ws.end(res));
                 try {
                   const pName = `${path.basename(dest)}.part${String(pIdx + 1).padStart(3, '0')}`;
-                  const up = await this.e.tg.uploadFile(tmpPart, pName, `📁 ${dest} (часть ${pIdx + 1}/${totalParts})`, null, canalRef);
+                  const up = await this._uploadWithRetry(tmpPart, pName, `📁 ${dest} (часть ${pIdx + 1}/${totalParts})`, null, canalRef);
                   parts.push(canalRef ? { msgId: up.msgId, size: len, chat: canalRef, dono: true } : { msgId: up.msgId, size: len });
                 } finally { fs.rmSync(tmpPart, { force: true }); }
               }

@@ -29,3 +29,5 @@ npm run dist
 ```
 
 Перед сборкой положите `rclone.exe` и `winfsp.msi` в каталог `vendor/`.
+
+Подробное руководство: [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
