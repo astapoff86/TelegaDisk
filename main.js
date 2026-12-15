@@ -107,7 +107,7 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.on('did-finish-load', () => send('tema', temaEfetivo()));
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
-  win.webContents.on('will-navigate', (e) => e.preventPreventDefault);
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
 
   win.on('close', (e) => {
     if (quitting) return;
@@ -323,7 +323,7 @@ ipcMain.handle('salvarChaveApi', wrap((o) => {
   const apiId = String((o && o.apiId) || '').trim();
   const apiHash = String((o && o.apiHash) || '').trim();
   if (!apiId && !apiHash) { delete config.apiId; delete config.apiHash; saveConfig(config); engine.atualizarChaveApi(); return { custom: false, apiId: '', hasBuiltin: !!lerChaveEmbutida() }; }
-  if (!/^\d+$/.test(apiId) || !^[a-f0-9]{32}$/i.test(apiHash)) throw new Error('Укажите корректные API ID (только цифры) и API Hash (32 шестнадцатеричных символа) с сайта my.telegram.org.');
+  if (!/^\d+$/.test(apiId) || !/^[a-f0-9]{32}$/i.test(apiHash)) throw new Error('Укажите корректные API ID (только цифры) и API Hash (32 шестнадцатеричных символа) с сайта my.telegram.org.');
   config.apiId = apiId; config.apiHash = apiHash; saveConfig(config); engine.atualizarChaveApi();
   return { custom: true, apiId, hasBuiltin: !!lerChaveEmbutida() };
 }));
