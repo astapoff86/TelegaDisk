@@ -3,10 +3,10 @@
 const fs = require('fs');
 const path = require('path');
 const bigInt = require('big-integer');
-const { TelegramClient, Api } = require('telegram');
-const { StringSession } = require('telegram/sessions');
-const { CustomFile } = require('telegram/client/uploads');
-const { computeCheck } = require('telegram/Password');
+const { TelegramClient, Api, MTProxyTransport, SocksTransport } = require('teleproto');
+const { StringSession } = require('teleproto/sessions');
+const { CustomFile } = require('teleproto/client/uploads');
+const { computeCheck } = require('teleproto/Password');
 const { Previas } = require('./previas');
 
 const CHANNEL_TITLE = 'ТелегаДиск';
@@ -17,35 +17,27 @@ const LEGACY_INDEX_FILE_NAME = 'teledisco-indice.json';
 const CHUNK = 1024 * 1024;
 const PARALLEL = 4;
 
-/** Преобразует настройки прокси в формат клиента GramJS. */
-function montarProxyGramjs(p) {
+/** Создаёт современный транспорт teleproto для настроенного прокси. */
+function montarTransport(p) {
   if (!p || !p.enabled || !p.host || !p.port) return undefined;
-  const ip = String(p.host).trim();
+  const host = String(p.host).trim();
   const port = Number(p.port);
-  if (!ip || !Number.isInteger(port) || port < 1 || port > 65535) return undefined;
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return undefined;
 
   if (p.type === 'mtproto') {
-    let sec = String(p.secret || '').trim();
-    if (!sec) throw new Error('Для MTProto-прокси необходимо указать Secret.');
-    if (/^ee[0-9a-f]{32,}/i.test(sec)) {
-      sec = 'dd' + sec.slice(2, 34);
-    } else if (!/^[0-9a-f]+$/i.test(sec)) {
-      const b = Buffer.from(sec.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
-      if (b.length >= 17 && (b[0] === 0xdd || b[0] === 0xee)) sec = 'dd' + b.subarray(1, 17).toString('hex');
-      else if (b.length >= 16) sec = b.subarray(0, 16).toString('hex');
-    }
-    return { ip, port, MTProxy: true, secret: sec };
+    const secret = String(p.secret || '').trim();
+    if (!secret) throw new Error('Для MTProto-прокси необходимо указать Secret.');
+    return new MTProxyTransport({ host, port, secret });
   }
 
-  const out = {
-    ip,
+  return new SocksTransport({
+    host,
     port,
-    socksType: p.type === 'socks4' ? 4 : 5,
+    version: p.type === 'socks4' ? 4 : 5,
     timeout: 10,
-  };
-  if (p.user) out.username = String(p.user);
-  if (p.pass) out.password = String(p.pass);
-  return out;
+    ...(p.user ? { username: String(p.user) } : {}),
+    ...(p.pass ? { password: String(p.pass) } : {}),
+  });
 }
 
 /** Разбирает ссылки вида tg://proxy?..., https://t.me/proxy?..., tg://socks?... */
@@ -95,7 +87,7 @@ class TelegramStorage {
     this.apiId = Number(apiId);
     this.apiHash = String(apiHash);
     this.log = log || (() => {});
-    const gramProxy = montarProxyGramjs(proxy);
+    const transport = montarTransport(proxy);
     const opts = {
       connectionRetries: 10,
       autoReconnect: true,
@@ -103,7 +95,7 @@ class TelegramStorage {
       appVersion: '1.0.0',
       systemVersion: 'Windows 11',
     };
-    if (gramProxy) opts.proxy = gramProxy;
+    if (transport) opts.transport = transport;
     this.client = new TelegramClient(new StringSession(session || ''), this.apiId, this.apiHash, opts);
     this.client.setLogLevel('error');
     this.peer = null;
@@ -641,4 +633,4 @@ function infoMidia(msg) {
   return { name, size: Number(doc.size), mime };
 }
 
-module.exports = { regiaoIconesPE, infoMidia, montarProxyGramjs, interpretarLinkProxy, TelegramStorage, CHANNEL_TITLE, INDEX_FILE_NAME };
+module.exports = { regiaoIconesPE, infoMidia, montarTransport, interpretarLinkProxy, TelegramStorage, CHANNEL_TITLE, INDEX_FILE_NAME };

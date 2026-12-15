@@ -1,11 +1,12 @@
 # ТелегаДиск v1.0.0 RU
 
-Исходный код настольного приложения **ТелегаДиск** (Electron + GramJS + локальный WebDAV + rclone/WinFsp) для Windows 11.
+Исходный код настольного приложения **ТелегаДиск** (Electron + teleproto + локальный WebDAV + rclone/WinFsp) для Windows 11.
 
 ## Структура
 
 - `main.js` — главный процесс Electron и обработчики IPC.
 - `preload.js` — изолированный мост `contextBridge`.
+- Telegram-клиент — `teleproto`; формат сохранённой GramJS-сессии поддерживается для повторного входа без новой авторизации.
 - `src/engine.js` — центральное ядро приложения.
 - `src/crypto-vault.js` — AES-256-GCM для папки `/Сейф`.
 - `src/trash.js` — виртуальная «Корзина».
