@@ -2,6 +2,7 @@ node_modules/
 dist/
 vendor/*.exe
 vendor/*.msi
+src/chave-api.dat
 TelegaDisk-Data/
 *.log
 

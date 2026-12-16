@@ -53,7 +53,7 @@
         <div id="pane-qr">
           <div id="qr-api-required" class="infobar err hidden" style="margin-bottom:10px">
             <div class="infobar-body">
-              <span>Для входа нужен Telegram API ID и API Hash. В этой сборке встроенных ключей нет. Получите их на <a href="https://my.telegram.org/apps" target="_blank" rel="noopener noreferrer">my.telegram.org/apps</a> и введите в блоке «Ключ Telegram API» ниже.</span>
+              <span>В этой сборке отсутствует общий ключ приложения Telegram, поэтому вход пока недоступен. Для выпуска сборки разработчик должен добавить API ID и API Hash приложения. Пользователям не нужно создавать собственные ключи.</span>
             </div>
           </div>
           <div class="qr-frame" id="qr-box">
@@ -145,7 +145,7 @@
         <div class="w-group-row">
           <div class="setting-left">
             <div class="setting-text">
-              <div class="setting-title">Ключ Telegram API</div>
+              <div class="setting-title">Ключ API приложения</div>
               <div class="setting-desc" id="login-api-status">Проверка ключа API...</div>
             </div>
           </div>
@@ -157,7 +157,7 @@
             <input id="login-api-hash" type="password" placeholder="API Hash (32 симв.)">
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-            <span style="font-size:11.5px;color:var(--text-secondary)">Ключи выдаются на my.telegram.org</span>
+            <span style="font-size:11.5px;color:var(--text-secondary)">Настройка разработчика; пользователям ключ вводить не нужно.</span>
             <div style="display:flex;gap:6px">
               <button class="btn btn-sm hidden" id="btn-reset-login-api">Сбросить</button>
               <button class="btn btn-sm btn-accent" id="btn-save-login-api">Сохранить</button>

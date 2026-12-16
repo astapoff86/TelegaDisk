@@ -118,10 +118,10 @@ function render(s) {
   $('cfg-proxy-desc').textContent = proxyLabel;
 
   const apiLabel = s.customApi
-    ? `Используется пользовательский API ID: ${s.customApiId}`
+    ? `Задан API ID приложения: ${s.customApiId}`
     : s.hasApi
-      ? 'Используется встроенный ключ API'
-      : 'Нужны API ID и API Hash для входа';
+      ? 'Общий ключ приложения настроен'
+      : 'В сборку не добавлен общий ключ приложения';
   $('login-api-status').textContent = apiLabel;
   $('cfg-api-desc').textContent = apiLabel;
   show($('btn-reset-login-api'), !!s.customApi);
