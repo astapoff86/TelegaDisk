@@ -231,7 +231,8 @@ function render(s) {
 
   // Активные передачи с живой скоростью и ETA
   const acts = s.activity || [];
-  show($('transfers-sec'), acts.length > 0);
+  const queue = s.transferQueue || [];
+  show($('transfers-sec'), acts.length > 0 || queue.length > 0);
   if (acts.length) {
     const tipoRu = { recebendo: 'Кэширование', enviando: 'Отправка в Telegram', baixando: 'Скачивание' };
     $('transfers-list').innerHTML = acts.map((a) => {
@@ -251,6 +252,37 @@ function render(s) {
         <div class="win-progress"><div style="width:${a.total ? pct : 35}%"></div></div>
       </div>`;
     }).join('');
+  } else {
+    $('transfers-list').innerHTML = '';
+  }
+  const queueBox = $('transfers-queue');
+  if (!queue.length) {
+    queueBox.innerHTML = '<div class="list-empty">Очередь пуста.</div>';
+  } else {
+    const statusText = { queued: 'Ожидает отправки', uploading: 'Отправляется', cancelling: 'Отмена…', failed: 'Ошибка', cancelled: 'Отменена' };
+    queueBox.innerHTML = queue.map((job) => {
+      const done = job.total ? `${fmtBytes(job.done)} из ${fmtBytes(job.total)}` : fmtBytes(job.done);
+      const retryable = ['failed', 'cancelled'].includes(job.status);
+      const actions = retryable
+        ? `<button class="btn btn-sm" data-tretry="${escHtml(job.id)}">Повторить</button><button class="btn btn-sm btn-danger" data-tremove="${escHtml(job.id)}">Удалить</button>`
+        : `<button class="btn btn-sm btn-danger" data-tcancel="${escHtml(job.id)}" ${job.status === 'cancelling' ? 'disabled' : ''}>Отменить</button>`;
+      return `<div class="list-row">
+        <div class="list-main">
+          <div class="list-title"><b>${escHtml(job.name)}</b> · ${escHtml(statusText[job.status] || job.status)}</div>
+          <div class="list-sub">${escHtml(job.destination)} · ${escHtml(done)}${job.error ? ` · Ошибка: ${escHtml(job.error)}` : ''}</div>
+        </div>
+        <div class="setting-right">${actions}</div>
+      </div>`;
+    }).join('');
+    queueBox.querySelectorAll('[data-tretry]').forEach((button) => {
+      button.onclick = () => run(button, () => api.transferirRetry(button.dataset.tretry));
+    });
+    queueBox.querySelectorAll('[data-tcancel]').forEach((button) => {
+      button.onclick = () => run(button, () => api.transferirCancelar(button.dataset.tcancel));
+    });
+    queueBox.querySelectorAll('[data-tremove]').forEach((button) => {
+      button.onclick = () => run(button, () => api.transferirRemover(button.dataset.tremove));
+    });
   }
 
   // Страница: Сейф
@@ -347,6 +379,7 @@ async function executarPesquisa() {
       <div class="setting-right">
         <button class="btn btn-sm" data-sopen="${escHtml(it.path)}" ${mounted ? '' : 'disabled'}>Открыть</button>
         <button class="btn btn-sm" data-sshow="${escHtml(it.path)}" ${mounted ? '' : 'disabled'}>В папке</button>
+        ${it.type === 'file' ? `<button class="btn btn-sm" data-shistory="${escHtml(it.path)}">Версии</button>` : ''}
       </div>
     </div>`;
   }).join('');
@@ -357,7 +390,42 @@ async function executarPesquisa() {
   box.querySelectorAll('[data-sshow]').forEach((b) => {
     b.onclick = () => run(b, () => api.mostrarItemDisco(b.dataset.sshow));
   });
+  box.querySelectorAll('[data-shistory]').forEach((b) => {
+    b.onclick = () => showHistory(b.dataset.shistory);
+  });
 }
+
+async function showHistory(filePath) {
+  const result = await run(null, () => api.listarVersoes(filePath));
+  if (!result) return;
+  $('history-file').textContent = filePath;
+  const box = $('history-list');
+  if (!result.length) {
+    box.innerHTML = '<div class="list-empty">Предыдущих версий пока нет. Они появятся после изменения файла.</div>';
+  } else {
+    box.innerHTML = result.map((v) => `<div class="list-row">
+      <div class="list-main">
+        <div class="list-title">${new Date(v.mtime).toLocaleString('ru-RU')}</div>
+        <div class="list-sub">${fmtBytes(v.size)}</div>
+      </div>
+      <button class="btn btn-sm" data-vrestore="${escHtml(v.id)}">Восстановить</button>
+    </div>`).join('');
+    box.querySelectorAll('[data-vrestore]').forEach((button) => {
+      button.onclick = () => run(button, async () => {
+        if (!confirm('Заменить текущий файл этой версией? Текущая версия останется в истории.')) return null;
+        const restored = await api.restaurarVersao(filePath, button.dataset.vrestore);
+        if (restored && restored.ok) {
+          await showHistory(filePath);
+          executarPesquisa();
+        }
+        return restored;
+      });
+    });
+  }
+  show($('history-panel'), true);
+}
+
+$('btn-history-close').onclick = () => show($('history-panel'), false);
 
 $('search-q').addEventListener('input', () => {
   clearTimeout(searchTimer);
@@ -394,6 +462,7 @@ function renderBackups(b) {
     return;
   }
   const intOpts = [
+    [15, 'Каждые 15 мин'],
     [30, 'Каждые 30 мин'],
     [60, 'Каждый час'],
     [360, 'Каждые 6 ч'],
@@ -415,6 +484,7 @@ function renderBackups(b) {
       </div>
       <div class="setting-right">
         <select data-bint="${escHtml(j.id)}" style="height:28px;font-size:12.5px">${selHtml}</select>
+        <button class="btn btn-sm" data-bfilters="${escHtml(j.id)}">Фильтры</button>
         <button class="btn btn-sm" data-brun="${escHtml(j.id)}" ${b.rodando ? 'disabled' : ''}>Запустить</button>
         <button class="btn btn-sm btn-danger" data-bdel="${escHtml(j.id)}" ${b.rodando ? 'disabled' : ''}>Удалить</button>
       </div>
@@ -423,6 +493,24 @@ function renderBackups(b) {
 
   box.querySelectorAll('[data-bint]').forEach((s) => {
     s.onchange = () => run(null, () => api.bkpAtualizar({ id: s.dataset.bint, intervalMin: Number(s.value) }));
+  });
+  box.querySelectorAll('[data-bfilters]').forEach((button) => {
+    button.onclick = () => {
+      const rule = jobs.find((item) => item.id === button.dataset.bfilters);
+      if (!rule) return;
+      const includes = prompt('Маски включения через запятую (например: Документы/**/*.pdf, *.docx). Оставьте пустым, чтобы включать все файлы.', (rule.includes || []).join(', '));
+      if (includes === null) return;
+      const excludes = prompt('Маски исключения через запятую (например: node_modules, **/*.tmp).', (rule.excludes || []).join(', '));
+      if (excludes === null) return;
+      const limit = prompt('Лимит средней скорости отправки в МБ/с; 0 — без ограничения.', String(rule.limitMBps || 0));
+      if (limit === null) return;
+      run(button, () => api.bkpAtualizar({
+        id: rule.id,
+        includes: includes.split(',').map((item) => item.trim()).filter(Boolean),
+        excludes: excludes.split(',').map((item) => item.trim()).filter(Boolean),
+        limitMBps: Number(limit),
+      }));
+    };
   });
   box.querySelectorAll('[data-brun]').forEach((btn) => {
     btn.onclick = () => run(btn, () => api.bkpExecutar(btn.dataset.brun));
@@ -497,7 +585,7 @@ function renderSyncState(sy) {
     $('sync-prog-txt').textContent = `Чат ${p.atual}/${p.total}: «${p.titulo}» — добавлено файлов: ${p.novos}`;
   }
   $('chats-summary-txt').textContent = sy.marcadas
-    ? `Выбрано чатов: ${sy.marcadas}${sy.ultimo ? ' · последняя синхронизация ' + fmtRelTime(sy.ultimo) : ''}`
+    ? `Выбрано чатов: ${sy.marcadas}${sy.ultimo ? ' · последняя синхронизация ' + fmtRelTime(sy.ultimo) : ''}${sy.conflicts ? ` · конфликтных копий: ${sy.conflicts}` : ''}`
     : 'Отметьте чаты и каналы, из которых нужно собирать файлы';
 
   const ocultas = (sy.pastas || []).filter((p) => p.oculta);
@@ -513,6 +601,18 @@ function renderSyncState(sy) {
     $('pastas-ocultas-lista').querySelectorAll('[data-reativar]').forEach((b) => {
       b.onclick = () => run(b, () => api.reativarPasta(b.dataset.reativar));
     });
+  }
+
+  const conflicts = (sy.conflictItems || []).slice().reverse();
+  show($('sync-conflicts-sec'), conflicts.length > 0);
+  if (conflicts.length) {
+    $('sync-conflicts-lista').innerHTML = conflicts.map((item) => `<div class="list-row">
+      <div class="list-main">
+        <div class="list-title">${escHtml(item.path || 'Файл')}</div>
+        <div class="list-sub">Сохранена конфликтующая копия: ${escHtml(item.conflictPath || '')}</div>
+      </div>
+      <div class="list-sub">${item.createdAt ? fmtRelTime(item.createdAt) : ''}</div>
+    </div>`).join('');
   }
 }
 
@@ -626,9 +726,17 @@ $('in-pw').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btn-pw
 function bindProxyForm(prefix) {
   const selType = $(`${prefix}-type`);
   const syncType = () => {
-    const isMt = selType.value === 'mtproto';
-    show($(`${prefix}-auth-socks`), !isMt);
-    show($(`${prefix}-auth-mt`), isMt);
+    const needsSecret = ['mtproto', 'webproxy'].includes(selType.value);
+    show($(`${prefix}-auth-socks`), !needsSecret);
+    show($(`${prefix}-auth-mt`), needsSecret);
+    $(`${prefix}-host`).placeholder = selType.value === 'webproxy'
+      ? 'Домен relay-сервера и путь (например relay.example.com/telegram)'
+      : 'Адрес прокси-сервера (IP или домен)';
+    $(`${prefix}-port`).disabled = selType.value === 'webproxy';
+    if (selType.value === 'webproxy' && !$(`${prefix}-port`).value) $(`${prefix}-port`).value = '443';
+    $(`${prefix}-secret`).placeholder = selType.value === 'webproxy'
+      ? 'Web Proxy secret (hex или base64)'
+      : 'MTProto Secret (hex или base64)';
   };
   selType.onchange = syncType;
 
@@ -668,9 +776,16 @@ async function preencherFormsProxy() {
     $(`${pre}-user`).value = p.user || '';
     $(`${pre}-secret`).value = p.secret || '';
     $(`${pre}-pass`).placeholder = p.hasPass ? 'Пароль сохранён' : 'Пароль';
-    const isMt = (p.type || 'socks5') === 'mtproto';
-    show($(`${pre}-auth-socks`), !isMt);
-    show($(`${pre}-auth-mt`), isMt);
+    const needsSecret = ['mtproto', 'webproxy'].includes(p.type || 'socks5');
+    show($(`${pre}-auth-socks`), !needsSecret);
+    show($(`${pre}-auth-mt`), needsSecret);
+    $(`${pre}-host`).placeholder = p.type === 'webproxy'
+      ? 'Домен relay-сервера и путь (например relay.example.com/telegram)'
+      : 'Адрес прокси-сервера (IP или домен)';
+    $(`${pre}-port`).disabled = p.type === 'webproxy';
+    $(`${pre}-secret`).placeholder = p.type === 'webproxy'
+      ? 'Web Proxy secret (hex или base64)'
+      : 'MTProto Secret (hex или base64)';
   }
 }
 
@@ -733,6 +848,21 @@ async function carregarParametros() {
   if (k) $('cfg-api-id').value = k.apiId || '';
   await preencherFormsProxy();
 }
+
+$('btn-diagnose').onclick = (event) => run(event.currentTarget, async () => {
+  const result = await api.diagnosticar();
+  if (!result || !result.ok) return result;
+  const labels = { ok: 'OK', warning: 'Внимание', error: 'Ошибка' };
+  $('diagnose-results').innerHTML = result.data.checks.map((check) => `
+    <div class="list-row">
+      <div class="list-main">
+        <div class="list-title"><b>${labels[check.status] || check.status}</b></div>
+        <div class="list-sub">${escHtml(check.message)}</div>
+      </div>
+    </div>`).join('');
+  show($('diagnose-results'), true);
+  return result;
+});
 
 $('opt-theme').onchange = (e) => run(null, async () => {
   const r = await api.definirTema(e.target.value);

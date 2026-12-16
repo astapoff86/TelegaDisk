@@ -19,7 +19,7 @@ const rclonePath = app.isPackaged ? path.join(process.resourcesPath, 'vendor', '
 const iconPath = path.join(__dirname, 'assets', 'icon.ico');
 const winfspMsi = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'winfsp.msi') : path.join(__dirname, 'vendor', 'winfsp.msi');
 
-const SECRET_KEYS = ['apiHash', 'session', 'proxyPass', 'vaultKey'];
+const SECRET_KEYS = ['apiHash', 'session', 'proxyPass', 'proxySecret', 'vaultKey'];
 const arqRegistro = path.join(dataDir, 'telegadisk.log');
 
 function registrar(line) {
@@ -48,6 +48,7 @@ function loadConfig() {
 function saveConfig(cfg) {
   const out = { ...cfg };
   for (const k of SECRET_KEYS) {
+    delete out[k + 'Enc'];
     if (out[k] && safeStorage.isEncryptionAvailable()) {
       out[k + 'Enc'] = safeStorage.encryptString(String(out[k])).toString('base64');
       delete out[k];
@@ -315,9 +316,15 @@ ipcMain.handle('bkpExecutar', wrap((id) => { engine.backups.executar(id || null)
 ipcMain.handle('bkpCancelar', wrap(() => { engine.backups.cancelar(); return true; }));
 ipcMain.handle('infoProxy', wrap(() => {
   const p = config.proxy || {};
-  return { enabled: !!p.enabled, type: p.type || 'socks5', host: p.host || '', port: p.port || '', user: p.user || '', hasPass: !!config.proxyPass, secret: p.secret || '' };
+  return { enabled: !!p.enabled, type: p.type || 'socks5', host: p.host || '', port: p.port || '', user: p.user || '', hasPass: !!config.proxyPass, secret: config.proxySecret || p.secret || '' };
 }));
 ipcMain.handle('salvarProxy', wrap((o) => engine.salvarProxy(o)));
+ipcMain.handle('transferirRetry', wrap((id) => engine.transferRetry(id)));
+ipcMain.handle('transferirCancelar', wrap((id) => engine.transferCancel(id)));
+ipcMain.handle('transferirRemover', wrap((id) => engine.transferRemove(id)));
+ipcMain.handle('diagnosticar', wrap(() => engine.diagnosticar()));
+ipcMain.handle('listarVersoes', wrap((p) => engine.listVersions(p)));
+ipcMain.handle('restaurarVersao', wrap((p, id) => engine.restoreVersion(p, id)));
 ipcMain.handle('infoChaveApi', wrap(() => ({ custom: !!(config.apiId && config.apiHash), apiId: config.apiId ? String(config.apiId) : '', hasBuiltin: !!lerChaveEmbutida() })));
 ipcMain.handle('salvarChaveApi', wrap((o) => {
   const apiId = String((o && o.apiId) || '').trim();

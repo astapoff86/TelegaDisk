@@ -1,0 +1,157 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+const { IndexStore, tagParte } = require('../src/index-store');
+const { mesclarIndices } = require('../src/sync');
+const { BackupPastas, patternMatches } = require('../src/backup-folders');
+const { TransferQueue } = require('../src/transfer-queue');
+const { montarTransport } = require('../src/telegram');
+const { HttpProxyTransport, WebProxyTransport } = require('teleproto');
+
+function tempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'telegadisk-test-'));
+}
+
+test('version history retains ten prior file revisions and protects their Telegram parts', () => {
+  const dir = tempDir();
+  const index = new IndexStore(path.join(dir, 'index.json'));
+  try {
+    for (let msgId = 1; msgId <= 12; msgId++) {
+      index.putFile('/file.bin', { size: msgId, parts: [{ msgId }], mtime: msgId });
+    }
+
+    assert.equal(index.listVersions('/file.bin').length, 10);
+    assert.deepEqual(
+      [...index.usedTags()].sort(),
+      Array.from({ length: 11 }, (_, i) => tagParte({ msgId: i + 2 })).sort(),
+    );
+    assert.deepEqual(index.drainExpiredVersionParts().map((part) => part.msgId), [1]);
+    assert.equal(index.clearVersions('/file.bin').length, 10);
+    assert.deepEqual([...index.usedTags()], [tagParte({ msgId: 12 })]);
+  } finally {
+    clearTimeout(index._saveTimer);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('moving file history follows the new path and overwritten history is released', () => {
+  const dir = tempDir();
+  const index = new IndexStore(path.join(dir, 'index.json'));
+  try {
+    index.mkdirp('/source', true);
+    index.mkdirp('/target', true);
+    index.putFile('/source/file.bin', { size: 1, parts: [{ msgId: 1 }], mtime: 1 });
+    index.putFile('/source/file.bin', { size: 2, parts: [{ msgId: 2 }], mtime: 2 });
+    index.putFile('/target/file.bin', { size: 3, parts: [{ msgId: 3 }], mtime: 3 });
+    index.putFile('/target/file.bin', { size: 4, parts: [{ msgId: 4 }], mtime: 4 });
+
+    const released = index.move('/source/file.bin', '/target/file.bin', true);
+    assert.deepEqual(released.map((part) => part.msgId).sort(), [3, 4]);
+    assert.equal(index.listVersions('/source/file.bin').length, 0);
+    assert.deepEqual(index.listVersions('/target/file.bin').map((version) => version.size), [1]);
+    assert.deepEqual([...index.usedTags()].sort(), ['tdc:1', 'tdc:2'].sort());
+  } finally {
+    clearTimeout(index._saveTimer);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sync merge preserves the losing file as a stable conflict copy', () => {
+  const base = { rev: 1, nodes: [{ path: '/report.txt', type: 'file', size: 1, parts: [{ msgId: 1 }], mtime: 1 }], meta: {} };
+  const local = { ...base, rev: 2, nodes: [{ ...base.nodes[0], size: 2, parts: [{ msgId: 2 }], mtime: 2 }] };
+  const remote = { ...base, rev: 2, nodes: [{ ...base.nodes[0], size: 3, parts: [{ msgId: 3 }], mtime: 3 }] };
+
+  const merged = mesclarIndices(base, local, remote).json;
+  const copies = merged.nodes.filter((node) => node.path.includes('(конфликт-'));
+  assert.equal(copies.length, 1);
+  assert.deepEqual(copies[0].parts, [{ msgId: 2 }]);
+  assert.equal(merged.meta.sync.conflicts.length, 1);
+
+  const repeated = mesclarIndices(base, merged, merged).json;
+  assert.equal(repeated.nodes.filter((node) => node.path.includes('(конфликт-')).length, 1);
+});
+
+test('glob patterns allow **/ to match root files and nested paths', () => {
+  assert.equal(patternMatches('**/*.pdf', 'book.pdf'), true);
+  assert.equal(patternMatches('**/*.pdf', 'archive/2024/book.pdf'), true);
+  assert.equal(patternMatches('docs/*.pdf', 'docs/nested/book.pdf'), false);
+});
+
+test('backup speed limits reject invalid values instead of silently disabling the limit', () => {
+  const backup = new BackupPastas({
+    config: { backups: [{ id: 'rule' }] },
+    saveConfig() {},
+    _emit() {},
+  });
+  assert.throws(() => backup.atualizar('rule', { limitMBps: 'invalid' }), /от 0 до 1000/);
+  assert.equal(backup.atualizar('rule', { limitMBps: 1.5 }).limitMBps, 1.5);
+});
+
+test('proxy settings create HTTP CONNECT transports with auth and Web Proxy WebSocket support', () => {
+  const http = montarTransport({ enabled: true, type: 'http', host: 'proxy.example', port: 8080, user: 'user', pass: 'pass' });
+  assert.ok(http instanceof HttpProxyTransport);
+  assert.equal(http.options.username, 'user');
+  assert.equal(http.options.password, 'pass');
+
+  const https = montarTransport({ enabled: true, type: 'https', host: 'proxy.example', port: 443 });
+  assert.equal(https.options.tls, true);
+
+  const web = montarTransport({ enabled: true, type: 'webproxy', host: 'relay.example.com/telegram', port: 443, secret: '00112233445566778899aabbccddeeff' });
+  assert.ok(web instanceof WebProxyTransport);
+  assert.equal(typeof web.options.webSocket, 'function');
+});
+
+test('transfer queue recovers an interrupted upload and removes staged data after success', async () => {
+  const dir = tempDir();
+  const stagedFile = path.join(dir, 'staged.part');
+  fs.writeFileSync(stagedFile, 'data');
+  fs.writeFileSync(path.join(dir, 'upload-queue.json'), JSON.stringify({
+    version: 1,
+    jobs: [{ id: 'interrupted', name: 'file.bin', destination: '/file.bin', size: 4, files: [stagedFile], status: 'uploading', uploadedParts: [] }],
+  }));
+  let markStarted;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  const queue = new TransferQueue({
+    directory: dir,
+    runJob: async () => { markStarted(); return true; },
+  });
+
+  try {
+    queue.resume();
+    await started;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(queue.state(), []);
+    assert.equal(fs.existsSync(stagedFile), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('removing a failed transfer invokes remote-part cleanup before deleting its manifest', async () => {
+  const dir = tempDir();
+  const stagedFile = path.join(dir, 'failed.part');
+  fs.writeFileSync(stagedFile, 'data');
+  fs.writeFileSync(path.join(dir, 'upload-queue.json'), JSON.stringify({
+    version: 1,
+    jobs: [{ id: 'failed', name: 'file.bin', destination: '/file.bin', size: 4, files: [stagedFile], status: 'failed', uploadedParts: [{ msgId: 7 }] }],
+  }));
+  let removed;
+  const queue = new TransferQueue({
+    directory: dir,
+    runJob: async () => true,
+    onRemove: async (job) => { removed = job.uploadedParts; },
+  });
+
+  try {
+    await queue.remove('failed');
+    assert.deepEqual(removed, [{ msgId: 7 }]);
+    assert.equal(fs.existsSync(stagedFile), false);
+    assert.deepEqual(queue.state(), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

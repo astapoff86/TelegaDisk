@@ -4,7 +4,7 @@
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { IndexStore, baseOf, parentOf } = require('./index-store');
+const { IndexStore, baseOf, keyOf, parentOf } = require('./index-store');
 const { TelegramStorage, interpretarLinkProxy } = require('./telegram');
 const { DriveServer, PART_SIZE_STD, PART_SIZE_PREMIUM } = require('./webdav');
 const { Mounter, winfspInstalled, freeLetters } = require('./mount');
@@ -42,6 +42,11 @@ class Engine {
     this.dataDir = dataDir;
     this.config = config || {};
     this.saveConfig = saveConfig || (() => {});
+    if (this.config.proxy && this.config.proxy.secret && !this.config.proxySecret) {
+      this.config.proxySecret = this.config.proxy.secret;
+      delete this.config.proxy.secret;
+      this.saveConfig(this.config);
+    }
     this.logLines = [];
     this.log = (...a) => {
       const line = `[${new Date().toLocaleTimeString('ru-RU')}] ` + a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ');
@@ -101,6 +106,7 @@ class Engine {
       stats: s,
       speed,
       activity: this._atividadeVisivel(),
+      transferQueue: this.server ? this.server.transferQueue.state() : [],
       vault: this._vaultInfo(),
       trash: {
         enabled: this.config.trashEnabled !== false,
@@ -145,7 +151,11 @@ class Engine {
 
   _proxyAtual() {
     if (!this.config.proxy || !this.config.proxy.enabled) return null;
-    return { ...this.config.proxy, pass: this.config.proxyPass || '' };
+    return {
+      ...this.config.proxy,
+      pass: this.config.proxyPass || '',
+      secret: this.config.proxySecret || this.config.proxy.secret || '',
+    };
   }
 
   _newClient(session) {
@@ -175,8 +185,9 @@ class Engine {
   async salvarProxy(dados) {
     if (dados && dados.link) {
       const parsed = interpretarLinkProxy(dados.link);
-      this.config.proxy = { enabled: true, type: parsed.type, host: parsed.host, port: parsed.port, user: parsed.user, secret: parsed.secret };
+      this.config.proxy = { enabled: true, type: parsed.type, host: parsed.host, port: parsed.port, user: parsed.user };
       this.config.proxyPass = parsed.pass || '';
+      this.config.proxySecret = parsed.secret || '';
     } else if (!dados || !dados.enabled) {
       this.config.proxy = { ...(this.config.proxy || {}), enabled: false };
     } else {
@@ -185,17 +196,24 @@ class Engine {
       if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
         throw new Error('Укажите корректные адрес сервера и порт прокси (1–65535).');
       }
-      if (dados.type === 'mtproto' && !String(dados.secret || '').trim()) {
-        throw new Error('Для MTProto-прокси укажите Secret.');
+      const type = dados.type || 'socks5';
+      if (!['socks4', 'socks5', 'mtproto', 'http', 'https', 'webproxy'].includes(type)) {
+        throw new Error('Выберите поддерживаемый тип прокси.');
+      }
+      if (type === 'webproxy' && port !== 443) {
+        throw new Error('Web Proxy подключается через TLS-порт 443.');
+      }
+      if (['mtproto', 'webproxy'].includes(type) && !String(dados.secret || '').trim()) {
+        throw new Error(type === 'webproxy' ? 'Для Web Proxy укажите секрет relay-сервера.' : 'Для MTProto-прокси укажите Secret.');
       }
       this.config.proxy = {
         enabled: true,
-        type: dados.type || 'socks5',
+        type,
         host,
-        port,
+        port: type === 'webproxy' ? (port || 443) : port,
         user: String(dados.user || '').trim(),
-        secret: String(dados.secret || '').trim(),
       };
+      this.config.proxySecret = String(dados.secret || '').trim();
       if (dados.pass !== undefined && dados.pass !== '') this.config.proxyPass = String(dados.pass);
       else if (!dados.user) this.config.proxyPass = '';
     }
@@ -217,6 +235,109 @@ class Engine {
     }
     this._emit();
     return this.state().proxy;
+  }
+
+  transferRetry(id) {
+    if (!this.server) throw new Error('Сначала войдите в аккаунт Telegram.');
+    return this.server.transferQueue.retry(id);
+  }
+
+  transferCancel(id) {
+    if (!this.server) throw new Error('Сначала войдите в аккаунт Telegram.');
+    return this.server.transferQueue.cancel(id);
+  }
+
+  transferRemove(id) {
+    if (!this.server) throw new Error('Сначала войдите в аккаунт Telegram.');
+    return this.server.transferQueue.remove(id);
+  }
+
+  listVersions(p) {
+    if (!this.index.get(p)) throw new Error('Файл не найден в индексе.');
+    return this.index.listVersions(p);
+  }
+
+  async restoreVersion(p, id) {
+    const node = this.index.get(p);
+    if (!node || node.type !== 'file') throw new Error('Файл не найден в индексе.');
+    const previous = this.index.restoreVersion(p, id);
+    await this.apagarOrfas(previous);
+    this.log(`Восстановлена версия файла: ${p}`);
+    this._emit();
+    return true;
+  }
+
+  async diagnosticar() {
+    const checks = [];
+    checks.push({
+      key: 'telegram',
+      status: this.tg && this.tg.peer && this.user ? 'ok' : 'error',
+      message: this.tg && this.tg.peer && this.user ? `Telegram подключён: ${this.user.name || this.user.phone || 'аккаунт активен'}` : 'Нет активного подключения к Telegram.',
+    });
+
+    const proxy = this._proxyAtual();
+    checks.push({
+      key: 'proxy',
+      status: proxy ? 'warning' : 'ok',
+      message: proxy ? `Настроен ${proxy.type.toUpperCase()} прокси ${proxy.host}:${proxy.port}; проверка ожидает ответа Telegram.` : 'Прокси отключён.',
+    });
+
+    if (this.tg && this.tg.peer) {
+      try {
+        await comTempo(this.tg.me(), 15000);
+        checks[0].status = 'ok';
+        checks[0].message = 'Telegram отвечает на запрос.';
+        checks[1].status = 'ok';
+        if (proxy) checks[1].message = `Подключение через ${proxy.type.toUpperCase()} прокси успешно.`;
+      } catch (error) {
+        checks[0].status = 'error';
+        checks[0].message = `Telegram не отвечает: ${error.message}`;
+        if (proxy) {
+          checks[1].status = 'warning';
+          checks[1].message = `Не удалось подтвердить соединение через прокси: ${error.message}`;
+        }
+      }
+      try {
+        const channel = this.config.channel;
+        const reachable = channel && await comTempo(this.tg.canalExiste({ type: 'channel', id: channel.id, hash: channel.hash }), 15000);
+        checks.push({
+          key: 'channel',
+          status: reachable ? 'ok' : 'error',
+          message: reachable ? `Канал хранилища «${channel.title || 'ТелегаДиск'}» доступен.` : 'Канал хранилища недоступен. Проверьте права доступа и сохранённый аккаунт.',
+        });
+      } catch (error) {
+        checks.push({ key: 'channel', status: 'error', message: `Не удалось проверить канал: ${error.message}` });
+      }
+    } else {
+      checks.push({ key: 'channel', status: 'warning', message: 'Войдите в Telegram, чтобы проверить канал хранилища.' });
+    }
+
+    checks.push({
+      key: 'mount',
+      status: this.mounter.letter ? 'ok' : 'warning',
+      message: this.mounter.letter ? `Диск подключён как ${this.mounter.letter}:.` : this.mounter.hasRclone() && winfspInstalled() ? 'rclone и WinFsp доступны; диск пока не подключён.' : 'Для полного режима установите WinFsp и положите rclone.exe в vendor/.',
+    });
+
+    try {
+      const st = await fs.promises.statfs(this.dataDir);
+      const freeBytes = Number(st.bavail) * Number(st.bsize);
+      checks.push({
+        key: 'cache',
+        status: freeBytes < 1024 ** 3 ? 'warning' : 'ok',
+        message: `Свободно на диске с кэшем: ${(freeBytes / 1024 ** 3).toFixed(1)} ГБ.`,
+      });
+    } catch (error) {
+      checks.push({ key: 'cache', status: 'warning', message: `Не удалось измерить свободное место кэша: ${error.message}` });
+    }
+
+    const queue = this.server ? this.server.transferQueue.state() : [];
+    const unfinished = queue.filter((job) => ['queued', 'uploading', 'failed', 'cancelled'].includes(job.status));
+    checks.push({
+      key: 'transfers',
+      status: unfinished.length ? 'warning' : 'ok',
+      message: unfinished.length ? `В очереди передач: ${unfinished.length}; проверьте ошибки и повторите неудачные.` : 'Нет ожидающих или прерванных передач.',
+    });
+    return { checkedAt: Date.now(), checks };
   }
 
   _reiniciarConexaoLogin() {
@@ -318,15 +439,23 @@ class Engine {
     return r;
   }
 
+  _clearUnusedVersions(p) {
+    if (!p || this.index.get(p) || this.lixeira.itens().some((item) => keyOf(item.path) === keyOf(p))) return [];
+    return this.index.clearVersions(p);
+  }
+
   async excluirDaLixeira(id) {
+    const item = this.lixeira.itens().find((entry) => entry.id === id);
     const parts = this.lixeira.excluir(id);
-    await this.apagarOrfas(parts);
+    await this.apagarOrfas([...parts, ...(item ? this._clearUnusedVersions(item.path) : [])]);
     this._emit();
     return true;
   }
 
   async esvaziarLixeira() {
+    const paths = this.lixeira.itens().map((item) => item.path);
     const parts = this.lixeira.esvaziar();
+    for (const p of paths) parts.push(...this._clearUnusedVersions(p));
     await this.apagarOrfas(parts);
     this.log('Корзина очищена.');
     this._emit();
@@ -335,8 +464,11 @@ class Engine {
 
   async _purgarLixeiraExpirada() {
     const dias = Number(this.config.trashDays) || 30;
+    const limite = Date.now() - Math.max(1, dias) * 86400 * 1000;
+    const paths = this.lixeira.itens().filter((item) => (item.deletedAt || 0) < limite).map((item) => item.path);
     const parts = this.lixeira.limparExpirados(dias);
     if (parts.length) {
+      for (const p of paths) parts.push(...this._clearUnusedVersions(p));
       await this.apagarOrfas(parts);
       this.log(`Автоочистка Корзины: удалены файлы старше ${dias} дн.`);
     }
@@ -558,7 +690,7 @@ class Engine {
     return {
       rodando: !!this._sync, progresso: this._syncProg || null, ultimo: sy.ultimo || null,
       marcadas: chats.filter((c) => c.on).length, auto: this.config.syncAuto !== false, ultimaBusca: this._ultimaBusca || null,
-      pastas: this.pastas.lista(),
+      pastas: this.pastas.lista(), conflicts: (sy.conflicts || []).length, conflictItems: sy.conflicts || [],
     };
   }
 
@@ -794,6 +926,7 @@ class Engine {
     this._pararTimers();
     this.backups.cancelar();
     this.miniaturas.parar();
+    if (this.server) this.server.transferQueue.pause();
     await this.mounter.unmount().catch(() => {});
     if (this.index.rev && this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; await this.backupNow().catch(() => {}); }
     try { this.index.saveNow(); } catch {}

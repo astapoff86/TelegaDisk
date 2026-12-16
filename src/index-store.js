@@ -3,6 +3,7 @@
 // Поддерживает прозрачное шифрование метаданных папки «/Сейф» (AES-256-GCM) и учёт ссылок Корзины.
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { VAULT_ROOT, dentroDoCofre, cifrarJson, decifrarJson } = require('./crypto-vault');
 
 function norm(p) {
@@ -19,6 +20,7 @@ const keyOf = (p) => norm(p).toLowerCase();
 const parentOf = (p) => { const n = norm(p); const i = n.lastIndexOf('/'); return i <= 0 ? '/' : n.slice(0, i); };
 const baseOf = (p) => { const n = norm(p); return n.slice(n.lastIndexOf('/') + 1); };
 const tagParte = (pt) => (pt.chat ? (pt.chat.type === 'self' ? 'self' : (pt.chat.type === 'channel' ? 'c' : pt.chat.type === 'chat' ? 'g' : 'u') + pt.chat.id) + ':' + pt.msgId : 'tdc:' + pt.msgId);
+const versionId = (node) => node.versionId || `${node.savedAt || node.mtime}-${node.size}-${crypto.createHash('sha1').update(JSON.stringify(node.parts || [])).digest('hex').slice(0, 8)}`;
 
 class IndexStore {
   constructor(file) {
@@ -80,7 +82,83 @@ class IndexStore {
       }
     }
     this.meta.vaultNodesEnc = cifrarJson(this.vaultKey, vaultNodes);
+    const vaultVersions = this._vaultVersionMap();
+    for (const versions of Object.values(vaultVersions)) {
+      for (const n of versions) for (const pt of n.parts || []) vaultTags.add(tagParte(pt));
+    }
+    this.meta.vaultVersionsEnc = cifrarJson(this.vaultKey, vaultVersions);
     this.meta.vaultUsedTags = [...vaultTags];
+  }
+
+  _vaultVersionMap() {
+    if (!this.vaultKey || !this.meta.vaultVersionsEnc) return {};
+    try { return decifrarJson(this.vaultKey, this.meta.vaultVersionsEnc) || {}; } catch { return {}; }
+  }
+
+  _versionMap(p) {
+    if (dentroDoCofre(p)) {
+      if (!this.vaultKey) throw Object.assign(new Error('Сейф заблокирован.'), { code: 'ELOCKED' });
+      return this._vaultVersionMap();
+    }
+    if (!this.meta.versions || typeof this.meta.versions !== 'object') this.meta.versions = {};
+    return this.meta.versions;
+  }
+
+  _saveVersionMap(p, versions) {
+    if (dentroDoCofre(p)) {
+      this.meta.vaultVersionsEnc = cifrarJson(this.vaultKey, versions);
+      this._syncVaultMeta();
+    } else {
+      this.meta.versions = versions;
+    }
+  }
+
+  drainExpiredVersionParts() {
+    const parts = this._expiredVersionParts || [];
+    this._expiredVersionParts = [];
+    return parts;
+  }
+
+  listVersions(p) {
+    const versions = this._versionMap(p)[keyOf(p)] || [];
+    return versions.map((node) => ({ id: versionId(node), mtime: node.mtime, size: node.size }));
+  }
+
+  clearVersions(p) {
+    const versions = this._versionMap(p);
+    const key = keyOf(p);
+    const history = versions[key] || [];
+    if (!history.length) return [];
+    delete versions[key];
+    this._saveVersionMap(p, versions);
+    return history.flatMap((node) => node.parts || []);
+  }
+
+  updateVersionPaths({ remove = [], move = [] }) {
+    const stores = new Map();
+    const getStore = (p) => {
+      const vault = dentroDoCofre(p);
+      const id = vault ? 'vault' : 'public';
+      if (!stores.has(id)) stores.set(id, { path: p, versions: this._versionMap(p) });
+      return stores.get(id).versions;
+    };
+    const released = [];
+    for (const p of remove) {
+      const versions = getStore(p);
+      const key = keyOf(p);
+      for (const item of versions[key] || []) released.push(...(item.parts || []));
+      delete versions[key];
+    }
+    for (const { from, to } of move) {
+      if (keyOf(from) === keyOf(to)) continue;
+      const versions = getStore(from);
+      const history = versions[keyOf(from)];
+      if (!history) continue;
+      delete versions[keyOf(from)];
+      versions[keyOf(to)] = history;
+    }
+    for (const { path: p, versions } of stores.values()) this._saveVersionMap(p, versions);
+    return released;
   }
 
   unlockVaultNodes(key) {
@@ -182,9 +260,32 @@ class IndexStore {
     if (old && old.type === 'dir') throw Object.assign(new Error('Это папка, а не файл'), { code: 'EISDIR' });
     const now = Date.now();
     const node = { path: old ? old.path : n, type: 'file', size, parts, mtime: mtime || now, ctime: old ? old.ctime : now };
+    if (old && (old.size !== size || JSON.stringify(old.parts || []) !== JSON.stringify(parts || []))) {
+      const versions = this._versionMap(n);
+      const history = versions[keyOf(n)] || [];
+      history.unshift({ ...old, savedAt: now, versionId: `${now}-${old.size}-${crypto.randomBytes(4).toString('hex')}` });
+      while (history.length > 10) {
+        const expired = history.pop();
+        this._expiredVersionParts = [...(this._expiredVersionParts || []), ...(expired.parts || [])];
+      }
+      versions[keyOf(n)] = history;
+      this._saveVersionMap(n, versions);
+    }
     if (old) this.nodes.set(keyOf(n), node); else this._insert(node);
     this.changed();
     return old ? old.parts || [] : [];
+  }
+
+  restoreVersion(p, id) {
+    const n = norm(p);
+    const versions = this._versionMap(n);
+    const history = versions[keyOf(n)] || [];
+    const index = history.findIndex((item) => versionId(item) === String(id));
+    if (index < 0) throw Object.assign(new Error('Выбранная версия не найдена.'), { code: 'ENOENT' });
+    const [selected] = history.splice(index, 1);
+    versions[keyOf(n)] = history;
+    this._saveVersionMap(n, versions);
+    return this.putFile(n, { size: selected.size, parts: selected.parts, mtime: selected.mtime });
   }
 
   /** Собирает все файловые узлы внутри указанного пути (перед удалением в Корзину). */
@@ -217,6 +318,7 @@ class IndexStore {
     };
     walk(k);
     this.children.get(keyOf(parentOf(node.path)))?.delete(k);
+    if (this.vaultKey) this._syncVaultMeta();
     this.changed();
     return removed;
   }
@@ -233,6 +335,8 @@ class IndexStore {
     if (!parent || parent.type !== 'dir') throw Object.assign(new Error('Целевая папка не найдена'), { code: 'ENOENT' });
     let removed = [];
     const existing = this.get(dst);
+    const destinationFiles = existing && keyOf(dst) !== keyOf(from) ? this.collectFiles(dst) : [];
+    const sourceFiles = this.collectFiles(from);
     if (existing && keyOf(dst) !== keyOf(from)) {
       if (!overwrite) throw Object.assign(new Error('Целевой объект уже существует'), { code: 'EEXIST' });
       removed = this.remove(dst);
@@ -252,6 +356,11 @@ class IndexStore {
       nd.path = dst + nd.path.slice(srcPath.length);
       this._insert(nd);
     }
+    removed.push(...this.updateVersionPaths({
+      remove: destinationFiles.map((node) => node.path),
+      move: sourceFiles.map((node) => ({ from: node.path, to: dst + node.path.slice(srcPath.length) })),
+    }));
+    if (this.vaultKey) this._syncVaultMeta();
     this.changed();
     return removed;
   }
@@ -260,7 +369,9 @@ class IndexStore {
     const src = this.get(from);
     if (!src) throw Object.assign(new Error('Исходный объект не найден'), { code: 'ENOENT' });
     const dst = norm(to);
+    if (keyOf(src.path) === keyOf(dst)) return [];
     let removed = [];
+    const destinationFiles = this.get(dst) ? this.collectFiles(dst) : [];
     if (this.get(dst)) {
       if (!overwrite) throw Object.assign(new Error('Целевой объект уже существует'), { code: 'EEXIST' });
       removed = this.remove(dst);
@@ -278,6 +389,8 @@ class IndexStore {
       copy.path = dst + nd.path.slice(srcPath.length);
       this._insert(copy);
     }
+    removed.push(...this.updateVersionPaths({ remove: destinationFiles.map((node) => node.path) }));
+    if (this.vaultKey) this._syncVaultMeta();
     this.changed();
     return removed;
   }
@@ -290,6 +403,9 @@ class IndexStore {
     }
     for (const it of this.meta.trash || []) {
       for (const pt of it.parts || []) s.add(tagParte(pt));
+    }
+    for (const versions of Object.values(this.meta.versions || {})) {
+      for (const n of versions) for (const pt of n.parts || []) s.add(tagParte(pt));
     }
     for (const tag of this.meta.vaultUsedTags || []) s.add(tag);
     return s;

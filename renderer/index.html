@@ -96,7 +96,7 @@
         <div class="w-group-row">
           <div class="setting-left">
             <div class="setting-text">
-              <div class="setting-title">Прокси-сервер (SOCKS5 / MTProto)</div>
+              <div class="setting-title">Прокси-сервер (SOCKS / HTTP CONNECT / Web Proxy)</div>
               <div class="setting-desc" id="login-proxy-status">Прямое подключение</div>
             </div>
           </div>
@@ -115,6 +115,9 @@
               <option value="socks5">SOCKS5</option>
               <option value="mtproto">MTProto Proxy</option>
               <option value="socks4">SOCKS4</option>
+              <option value="http">HTTP CONNECT</option>
+              <option value="https">HTTPS CONNECT</option>
+              <option value="webproxy">Web Proxy (relay)</option>
             </select>
             <input id="lp-port" type="number" placeholder="Порт (1080)">
           </div>
@@ -331,8 +334,10 @@
           </div>
 
           <div id="transfers-sec" class="hidden">
-            <div class="section-label" id="transfers-title">Активные передачи</div>
+            <div class="section-label" id="transfers-title">Передачи</div>
             <div class="w-card" id="transfers-list"></div>
+            <div class="section-label">Очередь и восстановление</div>
+            <div class="list-box" id="transfers-queue"></div>
           </div>
         </section>
 
@@ -364,6 +369,16 @@
 
           <div class="section-label" id="search-count-lbl">Недавние файлы</div>
           <div class="list-box" id="search-results"></div>
+          <div id="history-panel" class="w-card hidden">
+            <div class="setting-row">
+              <div class="setting-text">
+                <div class="setting-title">История версий</div>
+                <div class="setting-desc" id="history-file"></div>
+              </div>
+              <button class="btn btn-sm" id="btn-history-close">Закрыть</button>
+            </div>
+            <div id="history-list" class="list-box"></div>
+          </div>
         </section>
 
         <!-- ===================== СТРАНИЦА 3: СЕЙФ AES-256-GCM ===================== -->
@@ -515,6 +530,10 @@
             <div class="section-label">Отключённые папки-каналы в Telegram</div>
             <div class="list-box" id="pastas-ocultas-lista"></div>
           </div>
+          <div id="sync-conflicts-sec" class="hidden">
+            <div class="section-label">Конфликтующие версии файлов</div>
+            <div class="list-box" id="sync-conflicts-lista"></div>
+          </div>
         </section>
 
         <!-- ===================== СТРАНИЦА 6: КОРЗИНА ===================== -->
@@ -594,10 +613,20 @@
 
           <div class="section-label">Сеть, скорость и кэш</div>
           <div class="card-stack">
+            <div class="w-card">
+              <div class="setting-row">
+                <div class="setting-text">
+                  <div class="setting-title">Проверка работоспособности</div>
+                  <div class="setting-desc">Проверить Telegram, канал хранилища, прокси, диск и свободное место</div>
+                </div>
+                <button class="btn btn-sm" id="btn-diagnose">Запустить диагностику</button>
+              </div>
+              <div id="diagnose-results" class="list-box hidden"></div>
+            </div>
             <div class="w-group">
               <div class="w-group-row">
                 <div class="setting-text">
-                  <div class="setting-title">Прокси-сервер (SOCKS5 / MTProto)</div>
+                  <div class="setting-title">Прокси-сервер (SOCKS / HTTP CONNECT / Web Proxy)</div>
                   <div class="setting-desc" id="cfg-proxy-desc">Прямое подключение к серверам Telegram</div>
                 </div>
                 <button class="btn btn-sm" id="btn-cfg-proxy-toggle">Изменить</button>
@@ -615,6 +644,9 @@
                     <option value="socks5">SOCKS5</option>
                     <option value="mtproto">MTProto Proxy</option>
                     <option value="socks4">SOCKS4</option>
+                    <option value="http">HTTP CONNECT</option>
+                    <option value="https">HTTPS CONNECT</option>
+                    <option value="webproxy">Web Proxy (relay)</option>
                   </select>
                   <input id="cp-port" type="number" placeholder="Порт">
                 </div>

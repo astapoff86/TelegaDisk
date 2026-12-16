@@ -3,11 +3,12 @@
 const fs = require('fs');
 const path = require('path');
 const bigInt = require('big-integer');
-const { TelegramClient, Api, MTProxyTransport, SocksTransport } = require('teleproto');
+const { TelegramClient, Api, HttpProxyTransport, MTProxyTransport, SocksTransport, WebProxyTransport } = require('teleproto');
 const { StringSession } = require('teleproto/sessions');
 const { CustomFile } = require('teleproto/client/uploads');
 const { computeCheck } = require('teleproto/Password');
 const { Previas } = require('./previas');
+const WebSocket = require('ws');
 
 const CHANNEL_TITLE = 'ТелегаДиск';
 const CHANNEL_MARK = '#telegadisk-v1';
@@ -28,6 +29,22 @@ function montarTransport(p) {
     const secret = String(p.secret || '').trim();
     if (!secret) throw new Error('Для MTProto-прокси необходимо указать Secret.');
     return new MTProxyTransport({ host, port, secret });
+  }
+
+  if (p.type === 'http' || p.type === 'https') {
+    return new HttpProxyTransport({
+      host,
+      port,
+      tls: p.type === 'https',
+      timeout: 10,
+      ...(p.user ? { username: String(p.user), password: String(p.pass || '') } : {}),
+    });
+  }
+
+  if (p.type === 'webproxy') {
+    const secret = String(p.secret || '').trim();
+    if (!secret) throw new Error('Для Web Proxy необходимо указать секрет relay-сервера.');
+    return new WebProxyTransport({ server: host, secret, webSocket: (url, protocols) => new WebSocket(url, protocols) });
   }
 
   return new SocksTransport({
@@ -239,12 +256,25 @@ class TelegramStorage {
     return { id: ch.id.toString(), hash: ch.accessHash.toString(), title: ch.title, created: true };
   }
 
-  async uploadFile(localPath, displayName, caption, onProgress, ref) {
+  async uploadFile(localPath, displayName, caption, onProgress, ref, signal) {
     const size = fs.statSync(localPath).size;
     const file = new CustomFile(displayName || path.basename(localPath), size, localPath);
     let idleTimer = null;
     let absoluteTimer = null;
     let timedOut = false;
+    const progressCallback = (p) => {
+      resetIdle();
+      if (signal && signal.aborted) {
+        progressCallback.isCanceled = true;
+        return;
+      }
+      if (onProgress) onProgress(Number(p));
+    };
+    progressCallback.isCanceled = !!(signal && signal.aborted);
+    const cancelUpload = () => {
+      progressCallback.isCanceled = true;
+      rejectUpload(new Error('USER_CANCELED'));
+    };
     const resetIdle = () => {
       if (idleTimer) clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
@@ -257,16 +287,18 @@ class TelegramStorage {
     let rejectUpload = () => {};
     const uploadPromise = new Promise((resolve, reject) => {
       rejectUpload = reject;
+      if (signal && signal.aborted) {
+        reject(new Error('USER_CANCELED'));
+        return;
+      }
+      if (signal) signal.addEventListener('abort', cancelUpload, { once: true });
       resetIdle();
       this.client.sendFile(ref ? this._peerDe(ref) : this.peer, {
         file,
         caption: (caption || '').slice(0, 1000),
         forceDocument: true,
         workers: 8,
-        progressCallback: (p) => {
-          resetIdle();
-          if (onProgress) onProgress(Number(p));
-        },
+        progressCallback,
       }).then(resolve).catch(reject);
     });
     absoluteTimer = setTimeout(() => {
@@ -281,6 +313,7 @@ class TelegramStorage {
     } finally {
       if (idleTimer) clearTimeout(idleTimer);
       if (absoluteTimer) clearTimeout(absoluteTimer);
+      if (signal) signal.removeEventListener('abort', cancelUpload);
     }
     this._msgCache.set((ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + msg.id, { msg, at: Date.now() });
     return { msgId: msg.id, size };

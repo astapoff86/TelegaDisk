@@ -1,6 +1,7 @@
 'use strict';
 // Синхронизация чатов Telegram и трёхстороннее слияние индекса между компьютерами.
 const path = require('path');
+const crypto = require('crypto');
 const { keyOf } = require('./index-store');
 
 const PASTA_RAIZ = '/Telegram';
@@ -114,6 +115,22 @@ function mesclarMeta(base, local, remoto) {
     }
     out.trash = [...tMap.values()].sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0)).slice(0, 5000);
   }
+
+  const versions = {};
+  for (const filePath of new Set([...Object.keys(local?.versions || {}), ...Object.keys(remoto?.versions || {})])) {
+    const byId = new Map();
+    for (const version of [...(remoto?.versions?.[filePath] || []), ...(local?.versions?.[filePath] || [])]) {
+      const id = version.versionId || `${version.savedAt || version.mtime}-${JSON.stringify(version.parts || [])}`;
+      if (!byId.has(id)) byId.set(id, version);
+    }
+    versions[filePath] = [...byId.values()].sort((a, b) => (b.savedAt || b.mtime || 0) - (a.savedAt || a.mtime || 0)).slice(0, 10);
+  }
+  out.versions = versions;
+  const conflictMap = new Map();
+  for (const conflict of [...(remoto?.sync?.conflicts || []), ...(local?.sync?.conflicts || [])]) {
+    if (conflict && conflict.id) conflictMap.set(conflict.id, conflict);
+  }
+  out.sync.conflicts = [...conflictMap.values()].slice(-1000);
   return out;
 }
 
@@ -121,16 +138,38 @@ function mesclarIndices(base, local, remoto) {
   const mapa = (j) => new Map((j?.nodes || []).filter((n) => n.path !== '/').map((n) => [keyOf(n.path), n]));
   const B = mapa(base), L = mapa(local), R = mapa(remoto);
   const out = new Map();
+  const conflictRecords = new Map([
+    ...(local?.meta?.sync?.conflicts || []),
+    ...(remoto?.meta?.sync?.conflicts || []),
+  ].filter((item) => item && item.id).map((item) => [item.id, item]));
   for (const k of new Set([...L.keys(), ...R.keys()])) {
     const b = B.get(k), l = L.get(k), r = R.get(k);
     const sb = assinatura(b), sl = assinatura(l), sr = assinatura(r);
     let pega = null;
-    if (l && r) pega = sl === sr ? l : sl === sb ? r : sr === sb ? l : ((r.mtime || 0) > (l.mtime || 0) ? r : l);
+    if (l && r) {
+      pega = sl === sr ? l : sl === sb ? r : sr === sb ? l : ((r.mtime || 0) > (l.mtime || 0) ? r : l);
+      if (l.type === 'file' && r.type === 'file' && sl !== sr && (!b || (sl !== sb && sr !== sb))) {
+        const winner = pega;
+        const loser = winner === l ? r : l;
+        const id = crypto.createHash('sha1').update(JSON.stringify([keyOf(l.path), ...[sl, sr].sort()])).digest('hex').slice(0, 10);
+        const ext = path.extname(l.path);
+        const stem = path.basename(l.path, ext);
+        const dir = path.posix.dirname(l.path);
+        const conflictPath = path.posix.join(dir, `${stem} (конфликт-${id})${ext}`);
+        const conflictKey = keyOf(conflictPath);
+        const existing = out.get(conflictKey);
+        if (!existing || assinatura(existing) === assinatura(loser)) {
+          out.set(conflictKey, { ...loser, path: conflictPath });
+          conflictRecords.set(id, { id, path: l.path, conflictPath, createdAt: Date.now() });
+        }
+      }
+    }
     else if (l) pega = b && sl === sb ? null : l;
     else pega = b && sr === sb ? null : r;
     if (pega) out.set(k, pega);
   }
   const meta = mesclarMeta(base?.meta, local?.meta, remoto?.meta);
+  meta.sync.conflicts = [...conflictRecords.values()].slice(-1000);
   const nodes = [...out.values()];
   let igual = nodes.length === R.size && nodes.every((n) => assinatura(R.get(keyOf(n.path))) === assinatura(n));
   if (igual) igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {});

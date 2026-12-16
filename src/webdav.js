@@ -11,6 +11,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { norm, keyOf, parentOf, baseOf, tagParte: tagMsg } = require('./index-store');
 const { VAULT_ROOT, dentroDoCofre, cifrarArquivo, decifrarIntervalo } = require('./crypto-vault');
+const { TransferQueue } = require('./transfer-queue');
 
 const PART_SIZE_STD = 1900 * 1024 * 1024;
 const PART_SIZE_PREMIUM = 3900 * 1024 * 1024;
@@ -47,6 +48,23 @@ class DriveServer {
     this.port = 0;
     this.active = new Map();
     this._bwBucket = { tokens: 0, lastAt: Date.now() };
+    this.transferQueue = new TransferQueue({
+      directory: tmpDir,
+      runJob: (job, signal, progress, saveJob) => this._runUploadJob(job, signal, progress, saveJob),
+      onRemove: async (job) => {
+        const groups = new Map();
+        for (const part of job.uploadedParts || []) {
+          const key = part.chat ? JSON.stringify(part.chat) : '';
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(part.msgId);
+        }
+        for (const [key, ids] of groups) {
+          await this.storage.deleteMessages(ids, key ? JSON.parse(key) : null);
+        }
+      },
+      onChange: () => this.onActivity(),
+      log: this.log,
+    });
     fs.mkdirSync(tmpDir, { recursive: true });
   }
 
@@ -77,19 +95,74 @@ class DriveServer {
     this._bwBucket.lastAt = Date.now();
   }
 
-  async _uploadWithRetry(localPath, displayName, caption, onProgress, ref) {
+  async _uploadWithRetry(localPath, displayName, caption, onProgress, ref, signal) {
     let lastError;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        return await this.storage.uploadFile(localPath, displayName, caption, onProgress, ref);
+        if (signal.aborted) throw new Error('USER_CANCELED');
+        return await this.storage.uploadFile(localPath, displayName, caption, onProgress, ref, signal);
       } catch (err) {
         lastError = err;
         const text = String(err.message || err.errorMessage || '');
-        if (/прогресса|длительность загрузки/.test(text)) throw err;
+        if (signal.aborted || /USER_CANCELED|прогресса|длительность загрузки/.test(text)) throw err;
         if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
       }
     }
     throw lastError;
+  }
+
+  async _runUploadJob(job, signal, progress, saveJob) {
+    const emCofre = !!job.vault;
+    const vKey = emCofre ? this._vaultKey() : null;
+    if (emCofre && !vKey) throw new Error('Сейф заблокирован. Разблокируйте его и повторите передачу.');
+    const ref = emCofre ? null : (this.ganchos.canalPara ? await this.ganchos.canalPara(job.destination) : null);
+    const parts = job.uploadedParts || [];
+    let sent = parts.reduce((sum, part) => sum + (part.size || 0), 0);
+    const activity = this._track('enviando', job.name, job.size);
+    try {
+      for (let i = parts.length; i < job.files.length; i++) {
+        if (signal.aborted) throw new Error('USER_CANCELED');
+        const filePath = job.files[i];
+        const st = fs.statSync(filePath);
+        if (st.size === 0) continue;
+        await this._throttle(Math.min(st.size, 4 * 1024 * 1024));
+        let part;
+        if (emCofre) {
+          const encFile = filePath + '.enc';
+          try {
+            const { plainSize, cipherSize } = await cifrarArquivo(vKey, filePath, encFile);
+            const blindName = `vault_${crypto.randomBytes(8).toString('hex')}.enc`;
+            const r = await this._uploadWithRetry(encFile, blindName, '🔒 #telegadisk-vault', (frac) => {
+              const done = sent + Math.round(frac * plainSize);
+              this._addProgress(activity, done);
+              progress(done);
+            }, null, signal);
+            part = { msgId: r.msgId, size: plainSize, plainSize, cipherSize, enc: true };
+          } finally {
+            fs.rmSync(encFile, { force: true });
+          }
+        } else {
+          const partName = job.files.length > 1 ? `${job.name}.part${String(i + 1).padStart(3, '0')}` : job.name;
+          const caption = `📁 ${job.destination}${job.files.length > 1 ? ` (часть ${i + 1}/${job.files.length})` : ''}`;
+          const r = await this._uploadWithRetry(filePath, partName, caption, (frac) => {
+            const done = sent + Math.round(frac * st.size);
+            this._addProgress(activity, done);
+            progress(done);
+          }, ref, signal);
+          part = ref ? { msgId: r.msgId, size: st.size, chat: ref, dono: true } : { msgId: r.msgId, size: st.size };
+        }
+        parts.push(part);
+        job.uploadedParts = parts;
+        sent += part.size || 0;
+        saveJob();
+      }
+
+      const old = this.index.putFile(job.destination, { size: job.size, parts });
+      await this._deleteOrphans(old);
+      return true;
+    } finally {
+      this._untrack(activity);
+    }
   }
 
   listen(port = 0) {
@@ -99,7 +172,11 @@ class DriveServer {
       this.server.headersTimeout = 60000;
       this.server.keepAliveTimeout = 30000;
       this.server.on('error', reject);
-      this.server.listen(port, '127.0.0.1', () => { this.port = this.server.address().port; resolve(this.port); });
+      this.server.listen(port, '127.0.0.1', () => {
+        this.port = this.server.address().port;
+        this.transferQueue.resume();
+        resolve(this.port);
+      });
     });
   }
 
@@ -388,54 +465,26 @@ class DriveServer {
     this._untrack(tRecv);
 
     const name = baseOf(p);
-    const parts = [];
-    const tUp = this._track('enviando', name, total);
-    let ref = null;
     try {
-      ref = emCofre ? null : (this.ganchos.canalPara ? await this.ganchos.canalPara(p) : null);
-      let sent = 0;
-      for (let i = 0; i < files.length; i++) {
-        const st = fs.statSync(files[i]);
-        if (st.size === 0) continue;
-        await this._throttle(Math.min(st.size, 4 * 1024 * 1024));
-        if (emCofre) {
-          const encFile = files[i] + '.enc';
-          try {
-            const { plainSize, cipherSize } = await cifrarArquivo(vKey, files[i], encFile);
-            const blindName = `vault_${crypto.randomBytes(8).toString('hex')}.enc`;
-            const r = await this._uploadWithRetry(encFile, blindName, '🔒 #telegadisk-vault', (frac) => {
-              this._addProgress(tUp, sent + Math.round(frac * plainSize));
-            }, null);
-            sent += plainSize;
-            parts.push({ msgId: r.msgId, size: plainSize, plainSize, cipherSize, enc: true });
-          } finally {
-            fs.rm(encFile, { force: true }, () => {});
-          }
-        } else {
-          const partName = files.length > 1 ? `${name}.part${String(i + 1).padStart(3, '0')}` : name;
-          const caption = `📁 ${p}${files.length > 1 ? ` (часть ${i + 1}/${files.length})` : ''}`;
-          const r = await this._uploadWithRetry(files[i], partName, caption, (frac) => {
-            this._addProgress(tUp, sent + Math.round(frac * st.size));
-          }, ref);
-          sent += st.size;
-          parts.push(ref ? { msgId: r.msgId, size: st.size, chat: ref, dono: true } : { msgId: r.msgId, size: st.size });
-        }
+      await this.transferQueue.enqueue({
+        name,
+        destination: p,
+        size: total,
+        files,
+        vault: emCofre,
+      });
+    } catch (error) {
+      if (!this.transferQueue.state().some((job) => job.name === name && job.destination === p && ['failed', 'cancelled'].includes(job.status))) {
+        files.forEach((file) => fs.rmSync(file, { force: true }));
       }
-    } catch (e) {
-      if (parts.length) this.storage.deleteMessages(parts.map((x) => x.msgId), ref).catch(() => {});
-      throw e;
-    } finally {
-      this._untrack(tUp);
-      files.forEach((f) => fs.rm(f, { force: true }, () => {}));
+      throw error;
     }
-
-    const old = this.index.putFile(p, { size: total, parts });
-    await this._deleteOrphans(old);
     res.writeHead(existing ? 204 : 201);
     res.end();
   }
 
   async _deleteOrphans(parts) {
+    parts = [...(parts || []), ...this.index.drainExpiredVersionParts()];
     if (!parts || !parts.length) return;
     const used = this.index.usedTags();
     const grupos = new Map();
@@ -459,13 +508,16 @@ class DriveServer {
     const manter = this.ganchos.antesDeApagar ? this.ganchos.antesDeApagar(p) : false;
     const emCofre = dentroDoCofre(p);
     const usarLixeira = !manter && !emCofre && this.opcoes.onTrash;
-    const fileNodes = usarLixeira ? this.index.collectFiles(p) : [];
+    const fileNodes = usarLixeira || !manter ? this.index.collectFiles(p) : [];
+    const historyParts = !usarLixeira && !manter
+      ? fileNodes.flatMap((node) => this.index.clearVersions(node.path))
+      : [];
     const removed = this.index.remove(p);
     if (usarLixeira && fileNodes.length) {
       const excedente = this.opcoes.onTrash(fileNodes) || [];
       if (excedente.length) await this._deleteOrphans(excedente);
     } else if (!manter) {
-      await this._deleteOrphans(removed);
+      await this._deleteOrphans([...removed, ...historyParts]);
     }
     res.writeHead(204);
     res.end();

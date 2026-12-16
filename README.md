@@ -11,10 +11,11 @@
 - `src/crypto-vault.js` — AES-256-GCM для папки `/Сейф`.
 - `src/trash.js` — виртуальная «Корзина».
 - `src/backup-folders.js` — резервное копирование локальных папок.
-- `src/telegram.js` — MTProto-клиент GramJS.
+- `src/telegram.js` — MTProto-клиент на teleproto, прокси и передача файлов.
 - `src/webdav.js` — локальный WebDAV-сервер.
-- `src/index-store.js` — индекс файлов и папок.
-- `src/sync.js` — синхронизация.
+- `src/transfer-queue.js` — очередь передач с восстановлением после перезапуска.
+- `src/index-store.js` — индекс файлов, история версий и метаданные Сейфа.
+- `src/sync.js` — синхронизация и сохранение конфликтующих копий.
 - `src/pastas.js` — привязка папок к Telegram-каналам.
 - `src/mount.js` — монтирование диска через rclone/WinFsp.
 - `renderer/` — интерфейс Windows 11 Settings.
