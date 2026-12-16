@@ -637,20 +637,35 @@ function desenharConversas() {
     return;
   }
   const tipoTxt = { salvas: 'Личное хранилище', canal: 'Канал', grupo: 'Группа' };
-  box.innerHTML = vis.map((c) => `<label class="list-row" style="cursor:pointer">
+  box.innerHTML = vis.map((c) => `<div class="list-row">
     <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1">
       <input type="checkbox" class="win-check" data-ckey="${escHtml(c.key)}" ${c.on ? 'checked' : ''}>
       <div class="list-main">
         <div class="list-title">${escHtml(c.title)}</div>
-        <div class="list-sub">${tipoTxt[c.kind] || c.kind}${c.criador && c.kind !== 'salvas' ? ' · Вы владелец' : ''}${c.jaSincronizada ? ' · синхронизирован' : ''}</div>
+        <div class="list-sub">${tipoTxt[c.kind] || c.kind}${c.criador && c.kind !== 'salvas' ? ' · Вы владелец' : ''}${c.jaSincronizada ? ' · синхронизирован' : ''}${c.uploadPath ? ` · загрузка: ${escHtml(c.uploadPath)}` : ''}</div>
       </div>
     </div>
-  </label>`).join('');
+    ${['grupo', 'canal'].includes(c.kind) ? `<button class="btn btn-sm ${c.uploadPath ? '' : 'btn-accent'}" data-upload-target="${escHtml(c.key)}">${c.uploadPath ? 'Отвязать загрузку' : 'Загрузка сюда'}</button>` : ''}
+  </div>`).join('');
 
   box.querySelectorAll('input[data-ckey]').forEach((chk) => {
     chk.onchange = () => {
       const item = loadedChats.find((x) => x.key === chk.dataset.ckey);
       if (item) { item.on = chk.checked; salvarSyncDebounced(); }
+    };
+  });
+  box.querySelectorAll('[data-upload-target]').forEach((button) => {
+    button.onclick = () => {
+      const item = loadedChats.find((chat) => chat.key === button.dataset.uploadTarget);
+      if (!item) return;
+      run(button, async () => {
+        const result = await api.configurarDestinoConversa(item.key, !item.uploadPath);
+        if (result && result.ok) {
+          item.uploadPath = result.data ? result.data.path : null;
+          desenharConversas();
+        }
+        return result;
+      });
     };
   });
 }

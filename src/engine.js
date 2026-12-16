@@ -697,14 +697,20 @@ class Engine {
   async listarConversas() {
     if (!this.tg) throw new Error('Сначала войдите в аккаунт Telegram.');
     const pastaIds = new Set(Object.values(this.index.meta.pastas || {}).map((e) => String(e.ref.id)));
-    const lista = (await this.tg.listarConversas()).filter((c) => !(c.ref.type === 'channel' && (pastaIds.has(String(c.ref.id)) || (c.kind === 'canal' && c.criador && c.privado))));
+    const lista = (await this.tg.listarConversas()).filter((c) => !(c.ref.type === 'channel' && pastaIds.has(String(c.ref.id))));
     const salvas = this.index.meta.sync?.chats;
+    const destinations = this.index.meta.uploadMappings || {};
     for (const c of lista) {
       const s = salvas?.[c.key];
       c.on = s ? !!s.on : (!salvas && (c.kind === 'salvas' || c.criador));
       c.jaSincronizada = !!(s && s.lastId);
+      c.uploadPath = destinations[c.key] && !destinations[c.key].off ? destinations[c.key].path : null;
     }
     return lista;
+  }
+
+  configurarDestinoConversa(key, enabled) {
+    return this.pastas.configurarDestinoConversa(key, !!enabled);
   }
 
   salvarSync({ conversas, auto }) {

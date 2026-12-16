@@ -7,6 +7,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { IndexStore, tagParte } = require('../src/index-store');
 const { mesclarIndices } = require('../src/sync');
+const { Pastas } = require('../src/pastas');
 const { BackupPastas, patternMatches } = require('../src/backup-folders');
 const { TransferQueue } = require('../src/transfer-queue');
 const { montarTransport } = require('../src/telegram');
@@ -73,6 +74,57 @@ test('sync merge preserves the losing file as a stable conflict copy', () => {
 
   const repeated = mesclarIndices(base, merged, merged).json;
   assert.equal(repeated.nodes.filter((node) => node.path.includes('(конфликт-')).length, 1);
+});
+
+test('mapped Telegram chat receives uploads from its imported folder and unmapped imports are blocked', async () => {
+  const dir = tempDir();
+  const index = new IndexStore(path.join(dir, 'index.json'));
+  const ref = { type: 'channel', id: '42', hash: '99' };
+  const conversation = { key: 'c42', title: 'Музыка группы', kind: 'grupo', ref };
+  const engine = {
+    index,
+    tg: { peer: {}, async listarConversas() { return [conversation]; } },
+    log() {},
+  };
+  const folders = new Pastas(engine);
+  try {
+    index.mkdirp('/Telegram/Музыка группы/Музыка', true);
+    index.putFile('/Telegram/Музыка группы/Музыка/song.mp3', {
+      size: 10,
+      parts: [{ msgId: 7, chat: ref }],
+      mtime: 1,
+    });
+
+    await assert.rejects(
+      folders.canalPara('/Telegram/Музыка группы/Музыка/new.mp3'),
+      /не назначен чат Telegram/,
+    );
+    const mapping = await folders.configurarDestinoConversa('c42', true);
+    assert.equal(mapping.path, '/Telegram/Музыка группы');
+    assert.deepEqual(await folders.canalPara('/Telegram/Музыка группы/Музыка/new.mp3'), ref);
+    await folders.configurarDestinoConversa('c42', false);
+    assert.equal(index.meta.uploadMappings.c42.off, true);
+    await assert.rejects(
+      folders.canalPara('/Telegram/Музыка группы/Музыка/new.mp3'),
+      /не назначен чат Telegram/,
+    );
+
+    await folders.configurarDestinoConversa('c42', true);
+    const sameNameChat = { key: 'c43', title: conversation.title, kind: 'grupo', ref: { ...ref, id: '43' } };
+    engine.tg.listarConversas = async () => [conversation, sameNameChat];
+    const secondMapping = await folders.configurarDestinoConversa('c43', true);
+    assert.equal(secondMapping.path, '/Telegram/Музыка группы (2)');
+
+    const merged = mesclarIndices(
+      { nodes: [], meta: { uploadMappings: { c42: { key: 'c42', path: '/Telegram/Музыка группы', at: 1 } } } },
+      { nodes: [], meta: { uploadMappings: { c42: { key: 'c42', path: '/Telegram/Музыка группы', off: true, at: 2 } } } },
+      { nodes: [], meta: { uploadMappings: { c42: { key: 'c42', path: '/Telegram/Музыка группы', at: 1 } } } },
+    ).json;
+    assert.equal(merged.meta.uploadMappings.c42.off, true);
+  } finally {
+    clearTimeout(index._saveTimer);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('glob patterns allow **/ to match root files and nested paths', () => {

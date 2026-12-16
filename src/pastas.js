@@ -21,6 +21,11 @@ class Pastas {
   log(...a) { this.e.log(...a); }
 
   mapa() { const m = this.index.meta; if (!m.pastas || typeof m.pastas !== 'object') m.pastas = {}; return m.pastas; }
+  uploadMappings() {
+    const meta = this.index.meta;
+    if (!meta.uploadMappings || typeof meta.uploadMappings !== 'object') meta.uploadMappings = {};
+    return meta.uploadMappings;
+  }
 
   topo(p) {
     const n = norm(p);
@@ -35,6 +40,14 @@ class Pastas {
   porCanal(id) { return Object.values(this.mapa()).find((x) => x.ref && String(x.ref.id) === String(id)) || null; }
 
   async canalPara(p) {
+    const n = norm(p);
+    const mapping = Object.values(this.uploadMappings())
+      .filter((entry) => !entry.off && (n === norm(entry.path) || n.startsWith(norm(entry.path) + '/')))
+      .sort((a, b) => norm(b.path).length - norm(a.path).length)[0];
+    if (mapping) return mapping.ref;
+    if (keyOf(n) === keyOf(PASTA_RAIZ) || keyOf(n).startsWith(keyOf(PASTA_RAIZ) + '/')) {
+      throw new Error('Для этой папки не назначен чат Telegram для загрузки. Назначьте чат на странице «Чаты и каналы».');
+    }
     const top = this.topo(p);
     if (!top || norm(p) === top) return null;
     const node = this.index.get(top);
@@ -42,6 +55,64 @@ class Pastas {
     const e = this.entrada(top);
     if (e && !e.off) return e.ref;
     return (await this._criar(top)).ref;
+  }
+
+  async configurarDestinoConversa(key, enabled) {
+    if (!this.tg || !this.tg.peer) throw new Error('Сначала войдите в аккаунт Telegram.');
+    const conversas = await this.tg.listarConversas();
+    const conversa = conversas.find((item) => item.key === key);
+    if (!conversa || !['grupo', 'canal'].includes(conversa.kind)) {
+      throw new Error('Выберите существующую группу или канал Telegram.');
+    }
+    const mappings = this.uploadMappings();
+    if (!enabled) {
+      mappings[key] = { ...(mappings[key] || { key, ref: conversa.ref }), key, off: true, at: Date.now() };
+      this.index.changed();
+      this.log(`Загрузка в чат «${conversa.title}» отключена.`);
+      return null;
+    }
+
+    const existing = mappings[key];
+    if (existing && !existing.off) return existing;
+
+    let folderPath = existing?.path || null;
+    for (const node of this.index.nodes.values()) {
+      if (folderPath) break;
+      if (node.type !== 'file' || !keyOf(node.path).startsWith(keyOf(PASTA_RAIZ) + '/')) continue;
+      if ((node.parts || []).some((part) => part.chat
+        && part.chat.type === conversa.ref.type
+        && String(part.chat.id) === String(conversa.ref.id))) {
+        folderPath = '/' + node.path.split('/')[1] + '/' + node.path.split('/')[2];
+        break;
+      }
+    }
+
+    const basePath = `${PASTA_RAIZ}/${nomeSeguro(conversa.title, 'Чат')}`;
+    folderPath ||= basePath;
+    const pathInUse = () => Object.values(mappings).some((item) => item.key !== key
+      && !item.off && keyOf(item.path) === keyOf(folderPath));
+    const current = this.index.get(folderPath);
+    if ((current && current.type !== 'dir') || pathInUse()) {
+      let suffix = 2;
+      while (this.index.get(`${basePath} (${suffix})`) || Object.values(mappings)
+        .some((item) => !item.off && keyOf(item.path) === keyOf(`${basePath} (${suffix})`))) suffix++;
+      folderPath = `${basePath} (${suffix})`;
+    }
+
+    this.index.mkdirp(folderPath, true);
+    const mapping = {
+      key,
+      path: folderPath,
+      title: conversa.title,
+      kind: conversa.kind,
+      ref: conversa.ref,
+      off: false,
+      at: Date.now(),
+    };
+    mappings[key] = mapping;
+    this.index.changed();
+    this.log(`Новые файлы из ${folderPath} будут отправляться сообщениями в чат «${conversa.title}».`);
+    return mapping;
   }
 
   _criar(top) {

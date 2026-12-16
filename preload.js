@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('api', {
   backup: call('backup'),
   conversas: call('conversas'),
   salvarSync: call('salvarSync'),
+  configurarDestinoConversa: call('configurarDestinoConversa'),
   sincronizar: call('sincronizar'),
   buscarMudancas: call('buscarMudancas'),
   reativarPasta: call('reativarPasta'),

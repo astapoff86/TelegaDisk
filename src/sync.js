@@ -131,6 +131,16 @@ function mesclarMeta(base, local, remoto) {
     if (conflict && conflict.id) conflictMap.set(conflict.id, conflict);
   }
   out.sync.conflicts = [...conflictMap.values()].slice(-1000);
+  const uploadMappings = new Map();
+  for (const mapping of [
+    ...Object.values(remoto?.uploadMappings || {}),
+    ...Object.values(local?.uploadMappings || {}),
+  ]) {
+    if (!mapping || !mapping.key) continue;
+    const current = uploadMappings.get(mapping.key);
+    if (!current || (mapping.at || 0) >= (current.at || 0)) uploadMappings.set(mapping.key, mapping);
+  }
+  out.uploadMappings = Object.fromEntries(uploadMappings);
   return out;
 }
 
