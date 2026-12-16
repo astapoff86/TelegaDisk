@@ -51,6 +51,11 @@
 
         <!-- QR -->
         <div id="pane-qr">
+          <div id="qr-api-required" class="infobar err hidden" style="margin-bottom:10px">
+            <div class="infobar-body">
+              <span>Для входа нужен Telegram API ID и API Hash. В этой сборке встроенных ключей нет. Получите их на <a href="https://my.telegram.org/apps" target="_blank" rel="noopener noreferrer">my.telegram.org/apps</a> и введите в блоке «Ключ Telegram API» ниже.</span>
+            </div>
+          </div>
           <div class="qr-frame" id="qr-box">
             <span class="win-spinner" id="qr-wait"></span>
             <img id="qr-img" class="hidden" alt="QR-код входа">
@@ -141,7 +146,7 @@
           <div class="setting-left">
             <div class="setting-text">
               <div class="setting-title">Ключ Telegram API</div>
-              <div class="setting-desc" id="login-api-status">Используется встроенный ключ API</div>
+              <div class="setting-desc" id="login-api-status">Проверка ключа API...</div>
             </div>
           </div>
           <button class="btn btn-sm" id="btn-toggle-login-api">Изменить</button>

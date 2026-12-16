@@ -119,7 +119,9 @@ function render(s) {
 
   const apiLabel = s.customApi
     ? `Используется пользовательский API ID: ${s.customApiId}`
-    : 'Используется встроенный ключ API';
+    : s.hasApi
+      ? 'Используется встроенный ключ API'
+      : 'Нужны API ID и API Hash для входа';
   $('login-api-status').textContent = apiLabel;
   $('cfg-api-desc').textContent = apiLabel;
   show($('btn-reset-login-api'), !!s.customApi);
@@ -134,14 +136,15 @@ function render(s) {
     show($('pane-code'), needCode);
     show($('pane-pw'), needPw);
     if (loginMode === 'qr' && !needCode && !needPw) {
+      show($('qr-api-required'), !s.hasApi);
       if (s.qr && s.qr.dataUrl) {
         $('qr-img').src = s.qr.dataUrl;
         show($('qr-img'), true);
         show($('qr-wait'), false);
       } else {
         show($('qr-img'), false);
-        show($('qr-wait'), true);
-        if (!qrStarted && s.status === 'desconectado') {
+        show($('qr-wait'), !!s.hasApi);
+        if (s.hasApi && !qrStarted && s.status === 'desconectado') {
           qrStarted = true;
           api.qrIniciar();
         }
