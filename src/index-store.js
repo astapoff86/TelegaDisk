@@ -151,11 +151,13 @@ class IndexStore {
     }
     for (const { from, to } of move) {
       if (keyOf(from) === keyOf(to)) continue;
-      const versions = getStore(from);
-      const history = versions[keyOf(from)];
+      const sourceVersions = getStore(from);
+      const history = sourceVersions[keyOf(from)];
       if (!history) continue;
-      delete versions[keyOf(from)];
-      versions[keyOf(to)] = history;
+      delete sourceVersions[keyOf(from)];
+      const destinationVersions = getStore(to);
+      for (const item of destinationVersions[keyOf(to)] || []) released.push(...(item.parts || []));
+      destinationVersions[keyOf(to)] = history;
     }
     for (const { path: p, versions } of stores.values()) this._saveVersionMap(p, versions);
     return released;

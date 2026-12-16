@@ -141,7 +141,7 @@ class TransferQueue {
       }
     } finally {
       this.running = false;
-      if ([...this.jobs.values()].some((job) => job.status === 'queued')) this._pump();
+      if (!this.stopping && [...this.jobs.values()].some((job) => job.status === 'queued')) this._pump();
     }
   }
 }

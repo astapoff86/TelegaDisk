@@ -1,5 +1,5 @@
 'use strict';
-// Работа с Telegram (MTProto через GramJS): поддержка SOCKS5/SOCKS4/MTProto прокси и Telegram Premium (4 ГБ).
+// Работа с Telegram через teleproto: прокси и загрузка файлов до 4 ГБ для Premium.
 const fs = require('fs');
 const path = require('path');
 const bigInt = require('big-integer');

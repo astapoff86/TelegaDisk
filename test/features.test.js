@@ -155,3 +155,50 @@ test('removing a failed transfer invokes remote-part cleanup before deleting its
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('pausing the queue during shutdown leaves queued work dormant until resumed', async () => {
+  const dir = tempDir();
+  const stagedFile = path.join(dir, 'paused.part');
+  fs.writeFileSync(stagedFile, 'data');
+  let releaseStart;
+  const started = new Promise((resolve) => { releaseStart = resolve; });
+  let runCount = 0;
+  let allowComplete = false;
+  const queue = new TransferQueue({
+    directory: dir,
+    runJob: async (_job, signal) => {
+      runCount++;
+      if (runCount === 1) {
+        releaseStart();
+        await new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        });
+      }
+      if (allowComplete) return true;
+      throw new Error('unexpected run');
+    },
+  });
+
+  try {
+    const completion = queue.enqueue({
+      name: 'file.bin',
+      destination: '/file.bin',
+      size: 4,
+      files: [stagedFile],
+    }).catch(() => {});
+    await started;
+    queue.pause();
+    await completion;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(runCount, 1);
+    assert.equal(queue.state()[0].status, 'queued');
+
+    allowComplete = true;
+    queue.resume();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(runCount, 2);
+    assert.deepEqual(queue.state(), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
