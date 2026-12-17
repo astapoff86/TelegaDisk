@@ -51,7 +51,6 @@ contextBridge.exposeInMainWorld('api', {
   diagnosticar: call('diagnosticar'),
   listarVersoes: call('listarVersoes'),
   restaurarVersao: call('restaurarVersao'),
->>>>>>> c6a2b06 (Add confirmed Telegram deletion and hover previews)
   infoChaveApi: call('infoChaveApi'),
   salvarChaveApi: call('salvarChaveApi'),
   opcoes: call('opcoes'),
