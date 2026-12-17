@@ -220,6 +220,18 @@ app.whenReady().then(async () => {
   engine = new Engine({
     dataDir, rclonePath, config,
     saveConfig: (c) => { config = c; saveConfig(c); },
+    confirmDelete: async ({ path: filePath, count }) => {
+      const result = await dialog.showMessageBox(win, {
+        type: 'warning',
+        buttons: ['Удалить безвозвратно', 'Отмена'],
+        defaultId: 1,
+        cancelId: 1,
+        title: 'Безвозвратное удаление',
+        message: `Удалить ${count} файл(ов) из «${filePath}»?`,
+        detail: 'Файлы будут удалены с диска и из Telegram без Корзины. Свои сообщения приложение удалит при наличии прав; чужие сообщения останутся.',
+      });
+      return result.response === 0;
+    },
     log: (line) => { console.log(line); registrar(line); },
     onState: (s) => { send('estado', s); updateTray(s); },
   });
@@ -323,6 +335,9 @@ ipcMain.handle('salvarProxy', wrap((o) => engine.salvarProxy(o)));
 ipcMain.handle('transferirRetry', wrap((id) => engine.transferRetry(id)));
 ipcMain.handle('transferirCancelar', wrap((id) => engine.transferCancel(id)));
 ipcMain.handle('transferirRemover', wrap((id) => engine.transferRemove(id)));
+ipcMain.handle('previewPath', wrap((p) => engine.previewPath(p)));
+ipcMain.handle('previewTrash', wrap((id) => engine.previewTrash(id)));
+ipcMain.handle('previewTransfer', wrap((id) => engine.previewTransfer(id)));
 ipcMain.handle('diagnosticar', wrap(() => engine.diagnosticar()));
 ipcMain.handle('listarVersoes', wrap((p) => engine.listVersions(p)));
 ipcMain.handle('restaurarVersao', wrap((p, id) => engine.restoreVersion(p, id)));
@@ -342,14 +357,13 @@ ipcMain.handle('opcoes', wrap(() => ({
   theme: config.theme || 'system', autoMount: config.autoMount !== false,
   autoStart: app.getLoginItemSettings().openAtLogin, cacheSizeGB: config.cacheSizeGB || 10,
   bwLimitMBps: Number(config.bwLimitMBps) || 0, miniaturas: config.miniaturas !== false,
-  trashEnabled: config.trashEnabled !== false, trashDays: Number(config.trashDays) || 30, portable: !!portableDir,
+  trashDays: Number(config.trashDays) || 30, portable: !!portableDir,
 })));
 ipcMain.handle('salvarOpcoes', wrap((o) => {
   if ('autoMount' in o) config.autoMount = !!o.autoMount;
   if ('cacheSizeGB' in o) engine.setCacheSize(o.cacheSizeGB);
   if ('bwLimitMBps' in o) engine.setBwLimit(o.bwLimitMBps);
   if ('miniaturas' in o) engine.setMiniaturas(o.miniaturas);
-  if ('trashEnabled' in o) config.trashEnabled = !!o.trashEnabled;
   if ('trashDays' in o) config.trashDays = Math.max(1, Math.min(365, Number(o.trashDays) || 30));
   if ('theme' in o) { config.theme = ['system', 'light', 'dark'].includes(o.theme) ? o.theme : 'system'; aplicarTemaJanela(); }
   if ('autoStart' in o) app.setLoginItemSettings({ openAtLogin: !!o.autoStart, path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--oculto'] });

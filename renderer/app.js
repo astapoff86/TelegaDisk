@@ -48,6 +48,74 @@ let qrStarted = false;
 let searchCat = 'Все';
 let searchTimer = null;
 let loadedChats = null;
+const previewCache = new Map();
+let previewTimer = null;
+let previewToken = 0;
+let previewBubble = null;
+
+function hideHoverPreview() {
+  clearTimeout(previewTimer);
+  previewToken++;
+  if (previewBubble) previewBubble.classList.add('hidden');
+}
+
+function hoverPreview(element, key, load) {
+  if (!key) return;
+  element.addEventListener('mouseenter', () => {
+    clearTimeout(previewTimer);
+    const token = ++previewToken;
+    previewTimer = setTimeout(async () => {
+      try {
+        let data = previewCache.get(key);
+        if (data === undefined) {
+          const result = await load();
+          if (result && result.ok === false) throw new Error(result.error || 'Предпросмотр недоступен.');
+          data = result && result.ok ? result.data : null;
+          previewCache.set(key, data);
+          if (previewCache.size > 12) previewCache.delete(previewCache.keys().next().value);
+        }
+        if (token !== previewToken || !data || !element.isConnected) return;
+        if (!previewBubble) {
+          previewBubble = document.createElement('div');
+          previewBubble.className = 'file-hover-preview hidden';
+          document.body.appendChild(previewBubble);
+        }
+        if (data.startsWith('data:video/')) {
+          const video = document.createElement('video');
+          video.src = data;
+          video.muted = true;
+          video.autoplay = true;
+          video.loop = true;
+          video.playsInline = true;
+          previewBubble.replaceChildren(video);
+        } else {
+          const image = document.createElement('img');
+          image.src = data;
+          image.alt = 'Предварительный просмотр';
+          previewBubble.replaceChildren(image);
+        }
+        const rect = element.getBoundingClientRect();
+        previewBubble.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 260))}px`;
+        previewBubble.style.top = `${Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - 210))}px`;
+        previewBubble.classList.remove('hidden');
+      } catch (error) {
+        if (token !== previewToken || !element.isConnected) return;
+        if (!previewBubble) {
+          previewBubble = document.createElement('div');
+          previewBubble.className = 'file-hover-preview hidden';
+          document.body.appendChild(previewBubble);
+        }
+        previewBubble.textContent = `Предпросмотр недоступен: ${error.message || error}`;
+        previewBubble.title = error.message || String(error);
+        const rect = element.getBoundingClientRect();
+        previewBubble.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 260))}px`;
+        previewBubble.style.top = `${Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - 210))}px`;
+        previewBubble.classList.remove('hidden');
+      }
+    }, 350);
+  });
+  element.addEventListener('mouseleave', hideHoverPreview);
+}
 
 function showErr(msg) {
   const inLogin = !$('scr-login').classList.contains('hidden');
@@ -247,7 +315,10 @@ function render(s) {
         spd,
         eta,
       ].filter(Boolean).join(' · ');
-      return `<div class="transfer-item">
+      const previewAttrs = a.previewPath
+        ? `data-preview-path="${escHtml(a.previewPath)}"`
+        : a.previewId ? `data-preview-transfer="${escHtml(a.previewId)}"` : '';
+      return `<div class="transfer-item" ${previewAttrs}>
         <div class="transfer-head">
           <span class="transfer-name"><b>${tipoRu[a.type] || a.type}:</b> ${escHtml(a.name)}</span>
           <span class="transfer-stats">${escHtml(meta)}</span>
@@ -270,7 +341,7 @@ function render(s) {
         : ['failed', 'cancelled'].includes(job.status)
           ? `<button class="btn btn-sm" data-tretry="${escHtml(job.id)}">Повторить</button><button class="btn btn-sm btn-danger" data-tremove="${escHtml(job.id)}">Удалить</button>`
         : `<button class="btn btn-sm btn-danger" data-tcancel="${escHtml(job.id)}" ${job.status === 'cancelling' ? 'disabled' : ''}>Отменить</button>`;
-      return `<div class="list-row">
+      return `<div class="list-row" data-preview-transfer="${escHtml(job.id)}">
         <div class="list-main">
           <div class="list-title"><b>${escHtml(job.name)}</b> · ${escHtml(statusText[job.status] || job.status)}</div>
           <div class="list-sub">${escHtml(job.destination)} · ${escHtml(done)}${job.error ? ` · Ошибка: ${escHtml(job.error)}` : ''}</div>
@@ -287,7 +358,16 @@ function render(s) {
     queueBox.querySelectorAll('[data-tremove]').forEach((button) => {
       button.onclick = () => run(button, () => api.transferirRemover(button.dataset.tremove));
     });
+    queueBox.querySelectorAll('[data-preview-transfer]').forEach((row) => {
+      hoverPreview(row, `transfer:${row.dataset.previewTransfer}`, () => api.previewTransfer(row.dataset.previewTransfer));
+    });
   }
+  $('transfers-list').querySelectorAll('[data-preview-path]').forEach((row) => {
+    hoverPreview(row, `path:${row.dataset.previewPath}`, () => api.previewPath(row.dataset.previewPath));
+  });
+  $('transfers-list').querySelectorAll('[data-preview-transfer]').forEach((row) => {
+    hoverPreview(row, `transfer:${row.dataset.previewTransfer}`, () => api.previewTransfer(row.dataset.previewTransfer));
+  });
 
   // Страница: Сейф
   renderVault(s.vault, !!m);
@@ -375,7 +455,7 @@ async function executarPesquisa() {
       dt,
       it.inVault ? 'Сейф AES-256' : '',
     ].filter(Boolean).join(' · ');
-    return `<div class="list-row">
+    return `<div class="list-row" ${it.type === 'file' && !it.inVault ? `data-preview-path="${escHtml(it.path)}"` : ''}>
       <div class="list-main">
         <div class="list-title">${escHtml(it.name)}</div>
         <div class="list-sub">${escHtml(sub)}</div>
@@ -396,6 +476,9 @@ async function executarPesquisa() {
   });
   box.querySelectorAll('[data-shistory]').forEach((b) => {
     b.onclick = () => showHistory(b.dataset.shistory);
+  });
+  box.querySelectorAll('[data-preview-path]').forEach((row) => {
+    hoverPreview(row, `path:${row.dataset.previewPath}`, () => api.previewPath(row.dataset.previewPath));
   });
 }
 
@@ -535,8 +618,6 @@ $('btn-bkp-cancel').onclick = (e) => run(e.currentTarget, () => api.bkpCancelar(
 // ===================== КОРЗИНА =====================
 function renderTrash(t) {
   if (!t) return;
-  $('chk-trash-en').checked = t.enabled !== false;
-  $('lbl-trash-en').textContent = t.enabled !== false ? 'Вкл.' : 'Выкл.';
   $('trash-summary-txt').textContent = `В Корзине: ${t.count || 0} файлов (${fmtBytes(t.bytes || 0)}) · Автоочистка через ${t.days || 30} дн.`;
   $('btn-trash-empty').disabled = !t.count;
 
@@ -547,8 +628,8 @@ function renderTrash(t) {
     return;
   }
   box.innerHTML = items.map((it) => {
-    const sub = `${it.originalPath} · ${fmtBytes(it.size)} · удалён ${fmtRelTime(it.deletedAt)}`;
-    return `<div class="list-row">
+    const sub = `${it.path} · ${fmtBytes(it.size)} · удалён ${fmtRelTime(it.deletedAt)}`;
+    return `<div class="list-row" data-preview-trash="${escHtml(it.id)}">
       <div class="list-main">
         <div class="list-title">${escHtml(it.name)}</div>
         <div class="list-sub">${escHtml(sub)}</div>
@@ -564,14 +645,16 @@ function renderTrash(t) {
     b.onclick = () => run(b, () => api.lixeiraRestaurar(b.dataset.tres));
   });
   box.querySelectorAll('[data-tdel]').forEach((b) => {
-    b.onclick = () => run(b, () => api.lixeiraExcluir(b.dataset.tdel));
+    b.onclick = () => {
+      if (!confirm('Безвозвратно удалить файл из Корзины и Telegram?')) return;
+      run(b, () => api.lixeiraExcluir(b.dataset.tdel));
+    };
+  });
+  box.querySelectorAll('[data-preview-trash]').forEach((row) => {
+    hoverPreview(row, `trash:${row.dataset.previewTrash}`, () => api.previewTrash(row.dataset.previewTrash));
   });
 }
 
-$('chk-trash-en').onchange = (e) => {
-  $('lbl-trash-en').textContent = e.target.checked ? 'Вкл.' : 'Выкл.';
-  api.salvarOpcoes({ trashEnabled: e.target.checked });
-};
 $('btn-trash-empty').onclick = (e) => {
   if (!confirm('Окончательно удалить все файлы из Корзины и из канала Telegram?')) return;
   run(e.currentTarget, () => api.lixeiraEsvaziar());

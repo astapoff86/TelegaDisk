@@ -321,14 +321,26 @@ class TelegramStorage {
 
   async deleteMessages(ids, ref) {
     const list = [...new Set(ids)].filter((x) => Number.isInteger(x));
-    if (ref && ref.type !== 'channel') return;
-    const canal = ref ? new Api.InputChannel({ channelId: bigInt(ref.id), accessHash: bigInt(ref.hash || 0) }) : this.peer;
-    const pre = ref ? `channel${ref.id}` : 'tdc';
+    const channel = !ref || ref.type === 'channel';
+    if (ref && !channel && !['chat', 'self'].includes(ref.type)) return;
+    const peer = channel
+      ? ref ? new Api.InputChannel({ channelId: bigInt(ref.id), accessHash: bigInt(ref.hash || 0) }) : this.peer
+      : null;
+    const pre = ref ? `${ref.type}${ref.id || ''}` : 'tdc';
     for (let i = 0; i < list.length; i += 100) {
       const slice = list.slice(i, i + 100);
-      await this.client.invoke(new Api.channels.DeleteMessages({ channel: canal, id: slice }));
+      if (channel) {
+        await this.client.invoke(new Api.channels.DeleteMessages({ channel: peer, id: slice }));
+      } else {
+        await this.client.invoke(new Api.messages.DeleteMessages({ id: slice, revoke: true }));
+      }
       slice.forEach((id) => this._msgCache.delete(pre + ':' + id));
     }
+  }
+
+  async isOutgoingMessage(ref, msgId) {
+    const [msg] = await this.client.getMessages(this._peerDe(ref), { ids: [msgId] });
+    return !!(msg && msg.out);
   }
 
   async criarCanal(titulo) {
@@ -412,7 +424,7 @@ class TelegramStorage {
   _localizacao(msg, part) {
     if (msg.media.document) {
       const doc = msg.media.document;
-      return { dcId: doc.dcId, loc: new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' }) };
+      return { dcId: doc.dcId, loc: new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: part.thumb || '' }) };
     }
     const ph = msg.media.photo;
     const thumb = (typeof part === 'object' && part.thumb) || maiorFoto(ph).type;
@@ -564,6 +576,25 @@ class TelegramStorage {
       if (s < e) yield buf.subarray(s, e);
       if (buf.length < CHUNK) break;
     }
+  }
+
+  async previewPart(part) {
+    const msg = await this._message(part);
+    const media = msg.media;
+    const candidates = media.photo?.sizes || media.document?.thumbs || [];
+    const sizes = candidates
+      .filter((size) => size && size.type && !(size instanceof Api.PhotoStrippedSize)
+        && !(size instanceof Api.PhotoPathSize) && !(size instanceof Api.PhotoCachedSize))
+      .map((size) => ({ type: size.type, size: size.size || Math.max(...(size.sizes || [0])) }))
+      .filter((size) => size.size > 0 && size.size <= 1024 * 1024)
+      .sort((a, b) => b.size - a.size);
+    const thumbnail = sizes[0];
+    if (!thumbnail) return null;
+    const thumbPart = { ...part, thumb: thumbnail.type, size: thumbnail.size };
+    const chunks = [];
+    for await (const chunk of this.readRange(thumbPart, 0, thumbnail.size - 1)) chunks.push(chunk);
+    const data = Buffer.concat(chunks);
+    return data.length === thumbnail.size ? data : null;
   }
 
   async listarConversas() {

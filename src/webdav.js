@@ -38,7 +38,7 @@ class DriveServer {
   constructor({ index, storage, tmpDir, token, log, onActivity, ganchos, opcoes }) {
     this.index = index;
     this.ganchos = ganchos || {};
-    this.opcoes = opcoes || {}; // isReadOnly, getVaultKey, hasVault, getPartSize, getBwLimitMBps, onTrash
+    this.opcoes = opcoes || {}; // isReadOnly, confirmDelete, getVaultKey, hasVault, getPartSize, getBwLimitMBps
     this.storage = storage;
     this.tmpDir = tmpDir;
     this.token = token || null;
@@ -118,7 +118,7 @@ class DriveServer {
     const ref = emCofre ? null : (this.ganchos.canalPara ? await this.ganchos.canalPara(job.destination) : null);
     const parts = job.uploadedParts || [];
     let sent = parts.reduce((sum, part) => sum + (part.size || 0), 0);
-    const activity = this._track('enviando', job.name, job.size);
+    const activity = this._track('enviando', job.name, job.size, null, job.id);
     try {
       for (let i = parts.length; i < job.files.length; i++) {
         if (signal.aborted) throw new Error('USER_CANCELED');
@@ -195,10 +195,10 @@ class DriveServer {
     res.end(String(e.message || e));
   }
 
-  _track(type, name, total) {
+  _track(type, name, total, previewPath = null, previewId = null) {
     const id = crypto.randomBytes(4).toString('hex');
     const now = Date.now();
-    const t = { id, type, name, done: 0, total, started: now, speedBps: 0, etaSec: null, _samples: [{ at: now, done: 0 }] };
+    const t = { id, type, name, done: 0, total, previewPath, previewId, started: now, speedBps: 0, etaSec: null, _samples: [{ at: now, done: 0 }] };
     this.active.set(id, t);
     this.onActivity();
     return t;
@@ -383,7 +383,7 @@ class DriveServer {
     res.writeHead(status, headers);
     if (req.method === 'HEAD' || size === 0) return res.end();
 
-    const t = this._track('baixando', baseOf(node.path), end - start + 1);
+    const t = this._track('baixando', baseOf(node.path), end - start + 1, node.path);
     let aborted = false;
     res.on('close', () => { aborted = true; });
     try {
@@ -488,20 +488,34 @@ class DriveServer {
     res.end();
   }
 
-  async _deleteOrphans(parts) {
+  async _deleteOrphans(parts, strict = false) {
     parts = [...(parts || []), ...this.index.drainExpiredVersionParts()];
     if (!parts || !parts.length) return;
     const used = this.index.usedTags();
     const grupos = new Map();
+    let deletedMessages = 0;
     for (const x of parts) {
-      if (x.chat && !x.dono) continue;
+      if (x.chat && !x.dono) {
+        if (!strict || !this.storage.isOutgoingMessage
+          || !(await this.storage.isOutgoingMessage(x.chat, x.msgId))) continue;
+      }
       if (used.has(tagMsg(x))) continue;
       const k = x.chat ? JSON.stringify(x.chat) : '';
       if (!grupos.has(k)) grupos.set(k, new Set());
       grupos.get(k).add(x.msgId);
     }
     for (const [k, ids] of grupos) {
-      try { await this.storage.deleteMessages([...ids], k ? JSON.parse(k) : null); } catch (e) { this.log('Не удалось удалить устаревшие сообщения', e.message); }
+      try {
+        await this.storage.deleteMessages([...ids], k ? JSON.parse(k) : null);
+        deletedMessages += ids.size;
+      } catch (e) {
+        this.log('Не удалось удалить устаревшие сообщения', e.message);
+        if (strict) {
+          const error = new Error(e.message || 'Не удалось удалить сообщения из Telegram.', { cause: e });
+          error.deletedMessages = deletedMessages;
+          throw error;
+        }
+      }
     }
   }
 
@@ -512,17 +526,30 @@ class DriveServer {
     }
     const manter = this.ganchos.antesDeApagar ? this.ganchos.antesDeApagar(p) : false;
     const emCofre = dentroDoCofre(p);
-    const usarLixeira = !manter && !emCofre && this.opcoes.onTrash;
-    const fileNodes = usarLixeira || !manter ? this.index.collectFiles(p) : [];
-    const historyParts = !usarLixeira && !manter
-      ? fileNodes.flatMap((node) => this.index.clearVersions(node.path))
-      : [];
-    const removed = this.index.remove(p);
-    if (usarLixeira && fileNodes.length) {
-      const excedente = this.opcoes.onTrash(fileNodes) || [];
-      if (excedente.length) await this._deleteOrphans(excedente);
-    } else if (!manter) {
-      await this._deleteOrphans([...removed, ...historyParts]);
+    const fileNodes = manter ? [] : this.index.collectFiles(p);
+    if (fileNodes.length && this.opcoes.confirmDelete
+      && !(await this.opcoes.confirmDelete({ path: p, count: fileNodes.length }))) {
+      res.writeHead(403);
+      return res.end('Удаление отменено пользователем.');
+    }
+    if (manter) {
+      this.index.remove(p);
+    } else {
+      const snapshot = this.index.toJSON();
+      try {
+        const historyParts = !emCofre
+          ? fileNodes.flatMap((node) => this.index.clearVersions(node.path))
+          : [];
+        const removed = this.index.remove(p);
+        await this._deleteOrphans([...removed, ...historyParts], true);
+      } catch (error) {
+        if (!(error.deletedMessages > 0)) {
+          this.index.fromJSON(snapshot);
+          this.index.changed();
+          this.index.saveNow();
+        }
+        throw error;
+      }
     }
     res.writeHead(204);
     res.end();

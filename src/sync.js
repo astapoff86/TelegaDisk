@@ -64,7 +64,7 @@ async function importarConversas(tg, index, conversas, { log, progresso, cancela
       const dir = `${pasta}/${categoria(info.name, info.mime)}`;
       index.mkdirp(dir, true);
       const p = caminhoLivre(index, `${dir}/${nomeSeguro(info.name, 'file_' + msg.id)}`);
-      const parte = { msgId: msg.id, size: info.size, chat: c.ref };
+      const parte = { msgId: msg.id, size: info.size, chat: c.ref, dono: !!msg.out };
       if (info.thumb) parte.thumb = info.thumb;
       index.putFile(p, { size: info.size, parts: [parte], mtime: (msg.date || 0) * 1000 || Date.now() });
       conhecidas.add(ck + ':' + msg.id);

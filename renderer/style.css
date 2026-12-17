@@ -637,6 +637,25 @@ input[type="checkbox"].win-check {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+.file-hover-preview {
+  position: fixed;
+  z-index: 1000;
+  padding: 6px;
+  max-width: 260px;
+  max-height: 210px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-stroke);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+}
+.file-hover-preview img,
+.file-hover-preview video {
+  display: block;
+  max-width: 246px;
+  max-height: 196px;
+  object-fit: contain;
+}
 .list-row {
   display: flex;
   align-items: center;

@@ -304,7 +304,7 @@ class Pastas {
         this.index.mkdirp(dir, true);
         let p = destino;
         if (this.index.get(p)) { const ext = path.posix.extname(p); const b = p.slice(0, p.length - ext.length); for (let i = 2; this.index.get(p); i++) p = `${b} (${i})${ext}`; }
-        const parte = { msgId: msg.id, size: info.size, chat: e.ref, dono: true };
+        const parte = { msgId: msg.id, size: info.size, chat: e.ref, dono: !!msg.out };
         if (info.thumb) parte.thumb = info.thumb;
         this.index.putFile(p, { size: info.size, parts: [parte], mtime: (msg.date || 0) * 1000 || Date.now() });
         conhecidas.add(ck + ':' + msg.id);

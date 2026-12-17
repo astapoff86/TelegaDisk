@@ -2,7 +2,7 @@
 <html lang="ru" data-theme="light">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; media-src 'self' data:; style-src 'self' 'unsafe-inline'">
   <title>ТелегаДиск</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -351,7 +351,7 @@
           <div class="page-header">
             <div>
               <h2 class="page-title">Поиск файлов</h2>
-              <p class="page-subtitle">Мгновенный поиск по локальному индексу диска без обращения к сети</p>
+              <p class="page-subtitle">Поиск по индексу диска; наведите на изображение или видео, чтобы посмотреть превью</p>
             </div>
           </div>
 
@@ -547,7 +547,7 @@
           <div class="page-header">
             <div>
               <h2 class="page-title">Корзина</h2>
-              <p class="page-subtitle">Файлы, удалённые через Проводник Windows, сохраняются здесь для быстрого восстановления</p>
+              <p class="page-subtitle">Старые элементы корзины можно восстановить; новые удаления с диска подтверждаются и удаляются безвозвратно. Наведите на фото или видео для превью</p>
             </div>
             <div class="setting-right">
               <button class="btn btn-danger" id="btn-trash-empty">Очистить корзину</button>
@@ -557,13 +557,9 @@
           <div class="w-card" style="margin-bottom:12px">
             <div class="setting-row">
               <div class="setting-text">
-                <div class="setting-title">Перемещать удаляемые в Проводнике файлы в Корзину</div>
+                <div class="setting-title">Содержимое Корзины</div>
                 <div class="setting-desc" id="trash-summary-txt">Автоматическая очистка старых элементов через 30 дней</div>
               </div>
-              <label class="win-switch-wrap">
-                <span class="win-switch-label" id="lbl-trash-en">Вкл.</span>
-                <span class="win-switch"><input type="checkbox" id="chk-trash-en" checked><span></span></span>
-              </label>
             </div>
           </div>
 

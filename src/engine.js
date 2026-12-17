@@ -17,6 +17,15 @@ const { VAULT_ROOT, criarCofre, abrirCofre, abrirComChaveHex, dentroDoCofre } = 
 const { Lixeira } = require('./trash');
 const { BackupPastas } = require('./backup-folders');
 
+const PREVIEW_MAX_BYTES = 5 * 1024 * 1024;
+const PREVIEW_MIME = {
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
+  '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp',
+};
+const PREVIEW_VIDEO_MIME = {
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
+};
+
 function normalizaTelefone(p) {
   let s = String(p || '').trim();
   const temMais = s.startsWith('+') || s.startsWith('00');
@@ -38,7 +47,7 @@ function normalizaTelefone(p) {
 const comTempo = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('превышено время ожидания')), ms))]);
 
 class Engine {
-  constructor({ dataDir, rclonePath, config, saveConfig, log, onState }) {
+  constructor({ dataDir, rclonePath, config, saveConfig, log, onState, confirmDelete }) {
     this.dataDir = dataDir;
     this.config = config || {};
     this.saveConfig = saveConfig || (() => {});
@@ -55,6 +64,7 @@ class Engine {
       this._emit();
     };
     this.onState = onState || (() => {});
+    this.confirmDelete = confirmDelete || null;
     this.tg = null;
     this.index = new IndexStore(path.join(dataDir, 'indice.json'));
     this.lixeira = new Lixeira(this.index);
@@ -109,7 +119,6 @@ class Engine {
       transferQueue: this.server ? this.server.transferQueue.state() : [],
       vault: this._vaultInfo(),
       trash: {
-        enabled: this.config.trashEnabled !== false,
         days: Number(this.config.trashDays) || 30,
         ...this.lixeira.resumo(),
       },
@@ -145,8 +154,10 @@ class Engine {
     if (!this.server) return [];
     const mini = this.miniaturas.atual ? this.miniaturas.atual.split('/').pop() : null;
     return [...this.server.active.values()]
-      .filter((a) => a.type !== 'baixando' || (a.name !== mini && a.done >= 8 * 1024 * 1024))
-      .map(({ id, type, name, done, total, speedBps, etaSec }) => ({ id, type, name, done, total, speedBps: speedBps || 0, etaSec }));
+      .filter((a) => a.type !== 'baixando' || a.name !== mini)
+      .map(({ id, type, name, done, total, speedBps, etaSec, previewPath, previewId }) => ({
+        id, type, name, done, total, speedBps: speedBps || 0, etaSec, previewPath, previewId,
+      }));
   }
 
   _proxyAtual() {
@@ -250,6 +261,56 @@ class Engine {
   transferRemove(id) {
     if (!this.server) throw new Error('Сначала войдите в аккаунт Telegram.');
     return this.server.transferQueue.remove(id);
+  }
+
+  async _previewTelegramParts(name, parts, size) {
+    const ext = path.extname(name).toLowerCase();
+    const mime = PREVIEW_MIME[ext];
+    if (!Array.isArray(parts) || parts.length !== 1 || parts[0].enc || !this.tg) return null;
+    if (mime && Number.isSafeInteger(size) && size > 0 && size <= PREVIEW_MAX_BYTES) {
+      const chunks = [];
+      let total = 0;
+      for await (const chunk of this.tg.readRange(parts[0], 0, size - 1)) {
+        total += chunk.length;
+        if (total > PREVIEW_MAX_BYTES) return null;
+        chunks.push(chunk);
+      }
+      if (total === size) return `data:${mime};base64,${Buffer.concat(chunks).toString('base64')}`;
+    }
+
+    if (!/\.(mp4|mkv|mov|avi|wmv|webm|m4v|3gp)$/i.test(ext) && (!mime || size <= PREVIEW_MAX_BYTES)) return null;
+    const thumbnail = await this.tg.previewPart(parts[0]);
+    if (!thumbnail) return null;
+    return `data:image/jpeg;base64,${thumbnail.toString('base64')}`;
+  }
+
+  async previewPath(filePath) {
+    const node = this.index.get(filePath);
+    if (!node || node.type !== 'file' || dentroDoCofre(node.path)) return null;
+    return this._previewTelegramParts(node.path, node.parts, node.size);
+  }
+
+  async previewTrash(id) {
+    const item = this.lixeira.itens().find((entry) => entry.id === id);
+    if (!item) return null;
+    return this._previewTelegramParts(item.name, item.parts, item.size);
+  }
+
+  async previewTransfer(id) {
+    const job = this.server?.transferQueue.jobs.get(id);
+    if (!job || !Array.isArray(job.files) || job.files.length !== 1) return null;
+    const ext = path.extname(job.name).toLowerCase();
+    const mime = PREVIEW_MIME[ext] || PREVIEW_VIDEO_MIME[ext];
+    if (!mime) return null;
+    try {
+      const st = fs.statSync(job.files[0]);
+      if (st.size <= 0 || st.size > PREVIEW_MAX_BYTES) return null;
+      const data = fs.readFileSync(job.files[0]);
+      return `data:${mime};base64,${data.toString('base64')}`;
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
   }
 
   listVersions(p) {
@@ -447,7 +508,7 @@ class Engine {
   async excluirDaLixeira(id) {
     const item = this.lixeira.itens().find((entry) => entry.id === id);
     const parts = this.lixeira.excluir(id);
-    await this.apagarOrfas([...parts, ...(item ? this._clearUnusedVersions(item.path) : [])]);
+    await this.apagarOrfas([...parts, ...(item ? this._clearUnusedVersions(item.path) : [])], true);
     this._emit();
     return true;
   }
@@ -456,7 +517,7 @@ class Engine {
     const paths = this.lixeira.itens().map((item) => item.path);
     const parts = this.lixeira.esvaziar();
     for (const p of paths) parts.push(...this._clearUnusedVersions(p));
-    await this.apagarOrfas(parts);
+    await this.apagarOrfas(parts, true);
     this.log('Корзина очищена.');
     this._emit();
     return true;
@@ -794,7 +855,9 @@ class Engine {
     return this._syncInfo();
   }
 
-  async apagarOrfas(partes) { if (this.server && partes && partes.length) await this.server._deleteOrphans(partes); }
+  async apagarOrfas(partes, strict = false) {
+    if (this.server && partes && partes.length) await this.server._deleteOrphans(partes, strict);
+  }
 
   _pararTimers() {
     this._parando = true;
@@ -825,11 +888,11 @@ class Engine {
       },
       opcoes: {
         isReadOnly: () => !!this.config.readOnly,
+        confirmDelete: this.confirmDelete,
         getVaultKey: () => this._vaultKey,
         hasVault: () => !!this.index.meta.vault,
         getPartSize: () => this.partSize(),
         getBwLimitMBps: () => Number(this.config.bwLimitMBps) || 0,
-        onTrash: (nodes) => (this.config.trashEnabled !== false ? this.lixeira.guardar(nodes) : null),
       },
     });
     await this.server.listen(0);

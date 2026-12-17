@@ -6,12 +6,13 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { IndexStore, tagParte } = require('../src/index-store');
-const { mesclarIndices } = require('../src/sync');
+const { importarConversas, mesclarIndices } = require('../src/sync');
 const { Pastas } = require('../src/pastas');
 const { BackupPastas, patternMatches } = require('../src/backup-folders');
 const { TransferQueue } = require('../src/transfer-queue');
-const { montarTransport } = require('../src/telegram');
-const { HttpProxyTransport, WebProxyTransport } = require('teleproto');
+const { DriveServer } = require('../src/webdav');
+const { TelegramStorage, montarTransport } = require('../src/telegram');
+const { Api, HttpProxyTransport, WebProxyTransport } = require('teleproto');
 
 function tempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'telegadisk-test-'));
@@ -74,6 +75,46 @@ test('sync merge preserves the losing file as a stable conflict copy', () => {
 
   const repeated = mesclarIndices(base, merged, merged).json;
   assert.equal(repeated.nodes.filter((node) => node.path.includes('(конфликт-')).length, 1);
+});
+
+test('chat import records whether each message was sent by the authenticated account', async () => {
+  const dir = tempDir();
+  const index = new IndexStore(path.join(dir, 'index.json'));
+  const ref = { type: 'channel', id: '84', hash: '11' };
+  const telegram = {
+    async *varrerMidia() {
+      yield { msg: { id: 1, out: true, date: 1 }, info: { name: 'mine.jpg', size: 2, mime: 'image/jpeg' } };
+      yield { msg: { id: 2, out: false, date: 1 }, info: { name: 'other.jpg', size: 2, mime: 'image/jpeg' } };
+    },
+  };
+  try {
+    await importarConversas(telegram, index, [{ title: 'chat', ref }]);
+    assert.equal(index.get('/Telegram/chat/Фото/mine.jpg').parts[0].dono, true);
+    assert.equal(index.get('/Telegram/chat/Фото/other.jpg').parts[0].dono, false);
+  } finally {
+    clearTimeout(index._saveTimer);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Telegram deletion revokes basic-group messages and previewPart reads the best available thumbnail', async () => {
+  const storage = Object.create(TelegramStorage.prototype);
+  let deletionRequest;
+  storage._msgCache = new Map();
+  storage.client = { async invoke(request) { deletionRequest = request; } };
+  await storage.deleteMessages([9], { type: 'chat', id: '6' });
+  assert.ok(deletionRequest instanceof Api.messages.DeleteMessages);
+  assert.equal(deletionRequest.revoke, true);
+
+  storage._message = async () => ({ media: { document: { thumbs: [{ type: 's', size: 2 }, { type: 'm', size: 4 }] } } });
+  storage.readRange = async function* (part, start, end) {
+    assert.equal(part.thumb, 'm');
+    assert.equal(part.size, 4);
+    assert.equal(start, 0);
+    assert.equal(end, 3);
+    yield Buffer.from('jpeg');
+  };
+  assert.deepEqual(await storage.previewPart({ msgId: 12 }), Buffer.from('jpeg'));
 });
 
 test('mapped Telegram chat receives uploads from its imported folder and unmapped imports are blocked', async () => {
@@ -316,6 +357,98 @@ test('a cancellation saved before shutdown is cleaned up instead of resumed', as
     assert.equal(fs.existsSync(stagedFile), false);
     assert.deepEqual(queue.state(), []);
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('drive deletion confirms first, permanently removes owned Telegram parts, and bypasses trash', async () => {
+  const dir = tempDir();
+  const index = new IndexStore(path.join(dir, 'index.json'));
+  const ref = { type: 'channel', id: '42', hash: '99' };
+  const deleted = [];
+  let confirmed;
+  const server = new DriveServer({
+    index,
+    storage: { async deleteMessages(ids, chat) { deleted.push({ ids, chat }); } },
+    tmpDir: dir,
+    ganchos: {},
+    opcoes: {
+      confirmDelete: async (request) => { confirmed = request; return true; },
+    },
+  });
+  index.mkdirp('/photos', true);
+  index.putFile('/photos/photo.jpg', {
+    size: 3,
+    parts: [{ msgId: 7, size: 3, chat: ref, dono: true }],
+    mtime: 1,
+  });
+  const response = {
+    status: null,
+    writeHead(status) { this.status = status; },
+    end() {},
+  };
+
+  try {
+    await server._delete({}, response, '/photos/photo.jpg');
+    assert.deepEqual(confirmed, { path: '/photos/photo.jpg', count: 1 });
+    assert.equal(response.status, 204);
+    assert.equal(index.get('/photos/photo.jpg'), null);
+    assert.deepEqual(deleted, [{ ids: [7], chat: ref }]);
+    assert.deepEqual(index.meta.trash || [], []);
+  } finally {
+    clearTimeout(index._saveTimer);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('cancelling permanent drive deletion leaves file and Telegram message untouched', async () => {
+  const dir = tempDir();
+  const index = new IndexStore(path.join(dir, 'index.json'));
+  let remoteDeleteCalled = false;
+  const server = new DriveServer({
+    index,
+    storage: { async deleteMessages() { remoteDeleteCalled = true; } },
+    tmpDir: dir,
+    ganchos: {},
+    opcoes: { confirmDelete: async () => false },
+  });
+  index.putFile('/photo.jpg', { size: 1, parts: [{ msgId: 1, dono: true }], mtime: 1 });
+  const response = {
+    status: null,
+    writeHead(status) { this.status = status; },
+    end() {},
+  };
+
+  try {
+    await server._delete({}, response, '/photo.jpg');
+    assert.equal(response.status, 403);
+    assert.ok(index.get('/photo.jpg'));
+    assert.equal(remoteDeleteCalled, false);
+  } finally {
+    clearTimeout(index._saveTimer);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('drive deletion restores the index when Telegram rejects deletion before deleting any messages', async () => {
+  const dir = tempDir();
+  const index = new IndexStore(path.join(dir, 'index.json'));
+  const server = new DriveServer({
+    index,
+    storage: { async deleteMessages() { throw new Error('Telegram недоступен'); } },
+    tmpDir: dir,
+    ganchos: {},
+    opcoes: { confirmDelete: async () => true },
+  });
+  index.putFile('/photo.jpg', { size: 1, parts: [{ msgId: 1, dono: true }], mtime: 1 });
+  const response = { writeHead() {}, end() {} };
+
+  try {
+    await assert.rejects(server._delete({}, response, '/photo.jpg'), /Telegram недоступен/);
+    assert.ok(index.get('/photo.jpg'));
+    assert.deepEqual(index.get('/photo.jpg').parts, [{ msgId: 1, dono: true }]);
+  } finally {
+    clearTimeout(index._saveTimer);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
