@@ -262,12 +262,13 @@ function render(s) {
   if (!queue.length) {
     queueBox.innerHTML = '<div class="list-empty">Очередь пуста.</div>';
   } else {
-    const statusText = { queued: 'Ожидает отправки', uploading: 'Отправляется', cancelling: 'Отмена…', failed: 'Ошибка', cancelled: 'Отменена' };
+    const statusText = { queued: 'Ожидает отправки', uploading: 'Отправляется', cancelling: 'Отмена…', failed: 'Ошибка', cancelled: 'Отменена', 'cleanup-failed': 'Ошибка очистки' };
     queueBox.innerHTML = queue.map((job) => {
       const done = job.total ? `${fmtBytes(job.done)} из ${fmtBytes(job.total)}` : fmtBytes(job.done);
-      const retryable = ['failed', 'cancelled'].includes(job.status);
-      const actions = retryable
-        ? `<button class="btn btn-sm" data-tretry="${escHtml(job.id)}">Повторить</button><button class="btn btn-sm btn-danger" data-tremove="${escHtml(job.id)}">Удалить</button>`
+      const actions = job.status === 'cleanup-failed'
+        ? `<button class="btn btn-sm btn-danger" data-tremove="${escHtml(job.id)}">Очистить</button>`
+        : ['failed', 'cancelled'].includes(job.status)
+          ? `<button class="btn btn-sm" data-tretry="${escHtml(job.id)}">Повторить</button><button class="btn btn-sm btn-danger" data-tremove="${escHtml(job.id)}">Удалить</button>`
         : `<button class="btn btn-sm btn-danger" data-tcancel="${escHtml(job.id)}" ${job.status === 'cancelling' ? 'disabled' : ''}>Отменить</button>`;
       return `<div class="list-row">
         <div class="list-main">

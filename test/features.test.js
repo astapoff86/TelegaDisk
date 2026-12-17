@@ -210,6 +210,116 @@ test('removing a failed transfer invokes remote-part cleanup before deleting its
   }
 });
 
+test('cancelling a queued transfer removes staged file, remote parts, and the queue entry', async () => {
+  const dir = tempDir();
+  const stagedFile = path.join(dir, 'queued.part');
+  fs.writeFileSync(stagedFile, 'data');
+  const removed = [];
+  const queue = new TransferQueue({
+    directory: dir,
+    runJob: async () => { throw new Error('queued task must not run'); },
+    onRemove: async (job) => removed.push(...job.uploadedParts),
+  });
+
+  try {
+    queue.stopping = true;
+    const completion = queue.enqueue({
+      name: 'file.bin',
+      destination: '/file.bin',
+      size: 4,
+      files: [stagedFile],
+    }).catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const [job] = queue.state();
+    assert.ok(job);
+    queue.jobs.get(job.id).uploadedParts = [{ msgId: 7 }];
+
+    await queue.cancel(job.id);
+    await completion;
+    assert.deepEqual(removed, [{ msgId: 7 }]);
+    assert.equal(fs.existsSync(stagedFile), false);
+    assert.deepEqual(queue.state(), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('cancelling an active transfer aborts it and never requeues it', async () => {
+  const dir = tempDir();
+  const stagedFile = path.join(dir, 'active.part');
+  fs.writeFileSync(stagedFile, 'data');
+  let started;
+  const running = new Promise((resolve) => { started = resolve; });
+  let runs = 0;
+  let cleaned = 0;
+  const queue = new TransferQueue({
+    directory: dir,
+    runJob: async (_job, signal) => {
+      runs++;
+      started();
+      await new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('USER_CANCELED')), { once: true });
+      });
+    },
+    onRemove: async () => { cleaned++; },
+  });
+
+  try {
+    const completion = queue.enqueue({
+      name: 'file.bin',
+      destination: '/file.bin',
+      size: 4,
+      files: [stagedFile],
+    }).catch(() => {});
+    await running;
+    const [job] = queue.state();
+    await queue.cancel(job.id);
+    await completion;
+
+    assert.equal(runs, 1);
+    assert.equal(cleaned, 1);
+    assert.equal(fs.existsSync(stagedFile), false);
+    assert.deepEqual(queue.state(), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a cancellation saved before shutdown is cleaned up instead of resumed', async () => {
+  const dir = tempDir();
+  const stagedFile = path.join(dir, 'cancelled.part');
+  fs.writeFileSync(stagedFile, 'data');
+  fs.writeFileSync(path.join(dir, 'upload-queue.json'), JSON.stringify({
+    version: 1,
+    jobs: [{
+      id: 'cancel-on-restart',
+      name: 'file.bin',
+      destination: '/file.bin',
+      size: 4,
+      files: [stagedFile],
+      uploadedParts: [],
+      status: 'cancelling',
+    }],
+  }));
+  let runs = 0;
+  const queue = new TransferQueue({
+    directory: dir,
+    runJob: async () => { runs++; },
+  });
+
+  try {
+    queue.resume();
+    for (let attempt = 0; attempt < 20 && queue.state().length; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(runs, 0);
+    assert.equal(fs.existsSync(stagedFile), false);
+    assert.deepEqual(queue.state(), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('pausing the queue during shutdown leaves queued work dormant until resumed', async () => {
   const dir = tempDir();
   const stagedFile = path.join(dir, 'paused.part');

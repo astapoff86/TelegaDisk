@@ -160,6 +160,8 @@ class DriveServer {
         saveJob();
       }
 
+      if (signal.aborted) throw new Error('USER_CANCELED');
+      job.commitStarted = true;
       const old = this.index.putFile(job.destination, { size: job.size, parts });
       await this._deleteOrphans(old);
       return true;
