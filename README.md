@@ -1,8 +1,8 @@
-# ТелегаДиск v1.0.0 RU
+# ТелегаДиск v1.0.1 RU
 
 Настольное приложение **ТелегаДиск** для Windows 10/11: Telegram-хранилище, представленное как локальный диск через WebDAV, rclone и WinFsp.
 
-[![Скачать ТелегаДиск для Windows](https://img.shields.io/badge/Скачать-Windows%2010%2F11-blue?style=for-the-badge&logo=windows)](https://github.com/astapoff86/TelegaDisk/releases/latest/download/TelegaDisk-1.0.0-RU-Portable.exe)
+[![Скачать ТелегаДиск для Windows](https://img.shields.io/badge/Скачать-Windows%2010%2F11-blue?style=for-the-badge&logo=windows)](https://github.com/astapoff86/TelegaDisk/releases/latest/download/TelegaDisk-1.0.1-RU-Portable.exe)
 
 Нажмите кнопку, чтобы скачать EXE. Запустите его в Windows и следуйте подсказкам; Node.js и ручной ввод API-ключей не требуются.
 
@@ -26,7 +26,7 @@
 
 ## Быстрый запуск
 
-Нажмите кнопку **«Скачать ТелегаДиск для Windows»** вверху страницы. Браузер скачает `TelegaDisk-1.0.0-RU-Portable.exe`. Запустите файл на Windows 10/11; установка Node.js не требуется.
+Нажмите кнопку **«Скачать ТелегаДиск для Windows»** вверху страницы. Браузер скачает `TelegaDisk-1.0.1-RU-Portable.exe`. Запустите файл на Windows 10/11; установка Node.js не требуется.
 
 При запросе приложения установите WinFsp. rclone уже включён в EXE. Данные приложения сохраняются в `TelegaDisk-Data` рядом с EXE — не удаляйте эту папку, если хотите сохранить данные.
 
