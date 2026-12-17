@@ -33,17 +33,22 @@ jobs:
         run: |
           Invoke-WebRequest "https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi" -OutFile vendor/winfsp.msi
 
-      - name: Create embedded API key
+      - name: Embed Telegram API credentials
+        if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         env:
-          TELEGADISK_API_ID: ${{ secrets.TELEGADISK_API_ID }}
-          TELEGADISK_API_HASH: ${{ secrets.TELEGADISK_API_HASH }}
+          TELEGADISK_API_KEY_FILE: ${{ secrets.TELEGADISK_API_KEY_FILE }}
         run: |
-          if ($env:TELEGADISK_API_ID -and $env:TELEGADISK_API_HASH) {
-            node -e "const { gravarChaveEmbutida } = require('./src/chave-api'); gravarChaveEmbutida(process.env.TELEGADISK_API_ID, process.env.TELEGADISK_API_HASH);"
-          } else {
-            Write-Host "API secrets are not configured; building a public source distribution."
+          if (-not $env:TELEGADISK_API_KEY_FILE) {
+            throw "Add the TELEGADISK_API_KEY_FILE repository Actions secret before publishing a release."
           }
+          [System.IO.File]::WriteAllText(
+            (Join-Path $PWD "src/chave-api.dat"),
+            $env:TELEGADISK_API_KEY_FILE.Trim(),
+            [System.Text.Encoding]::ASCII
+          )
+          node -e "if (!require('./src/chave-api').lerChaveEmbutida()) process.exit(1);"
+          if ($LASTEXITCODE -ne 0) { throw "The embedded Telegram API key file is invalid." }
 
       - name: Install and test
         run: |
