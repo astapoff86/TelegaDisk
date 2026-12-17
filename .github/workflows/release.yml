@@ -34,12 +34,16 @@ jobs:
           Invoke-WebRequest "https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi" -OutFile vendor/winfsp.msi
 
       - name: Create embedded API key
-        if: ${{ secrets.TELEGADISK_API_ID != '' && secrets.TELEGADISK_API_HASH != '' }}
         shell: pwsh
         env:
           TELEGADISK_API_ID: ${{ secrets.TELEGADISK_API_ID }}
           TELEGADISK_API_HASH: ${{ secrets.TELEGADISK_API_HASH }}
-        run: node -e "const { gravarChaveEmbutida } = require('./src/chave-api'); gravarChaveEmbutida(process.env.TELEGADISK_API_ID, process.env.TELEGADISK_API_HASH);"
+        run: |
+          if ($env:TELEGADISK_API_ID -and $env:TELEGADISK_API_HASH) {
+            node -e "const { gravarChaveEmbutida } = require('./src/chave-api'); gravarChaveEmbutida(process.env.TELEGADISK_API_ID, process.env.TELEGADISK_API_HASH);"
+          } else {
+            Write-Host "API secrets are not configured; building a public source distribution."
+          }
 
       - name: Install and test
         run: |
