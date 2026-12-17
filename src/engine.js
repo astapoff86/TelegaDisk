@@ -817,6 +817,7 @@ class Engine {
       onActivity: () => this._emit(),
       ganchos: {
         canalPara: (p) => pa.canalPara(p),
+        legendaPara: (p, legenda) => pa.legendaPara(p, legenda),
         aoCriarPasta: (p) => pa.aoCriarPasta(p),
         aoMover: (a, b, c) => pa.aoMover(a, b, c),
         antesDeApagar: (p) => pa.antesDeApagar(p),

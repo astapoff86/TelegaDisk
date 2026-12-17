@@ -144,7 +144,10 @@ class DriveServer {
         } else {
           const partName = job.files.length > 1 ? `${job.name}.part${String(i + 1).padStart(3, '0')}` : job.name;
           const caption = `📁 ${job.destination}${job.files.length > 1 ? ` (часть ${i + 1}/${job.files.length})` : ''}`;
-          const r = await this._uploadWithRetry(filePath, partName, caption, (frac) => {
+          const uploadCaption = this.ganchos.legendaPara
+            ? this.ganchos.legendaPara(job.destination, caption)
+            : caption;
+          const r = await this._uploadWithRetry(filePath, partName, uploadCaption, (frac) => {
             const done = sent + Math.round(frac * st.size);
             this._addProgress(activity, done);
             progress(done);

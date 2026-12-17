@@ -41,9 +41,7 @@ class Pastas {
 
   async canalPara(p) {
     const n = norm(p);
-    const mapping = Object.values(this.uploadMappings())
-      .filter((entry) => !entry.off && (n === norm(entry.path) || n.startsWith(norm(entry.path) + '/')))
-      .sort((a, b) => norm(b.path).length - norm(a.path).length)[0];
+    const mapping = this.mapeamentoPara(n);
     if (mapping) return mapping.ref;
     if (keyOf(n) === keyOf(PASTA_RAIZ) || keyOf(n).startsWith(keyOf(PASTA_RAIZ) + '/')) {
       throw new Error('Для этой папки не назначен чат Telegram для загрузки. Назначьте чат на странице «Чаты и каналы».');
@@ -55,6 +53,17 @@ class Pastas {
     const e = this.entrada(top);
     if (e && !e.off) return e.ref;
     return (await this._criar(top)).ref;
+  }
+
+  mapeamentoPara(p) {
+    const n = norm(p);
+    return Object.values(this.uploadMappings())
+      .filter((entry) => !entry.off && (n === norm(entry.path) || n.startsWith(norm(entry.path) + '/')))
+      .sort((a, b) => norm(b.path).length - norm(a.path).length)[0] || null;
+  }
+
+  legendaPara(p, legenda) {
+    return this.mapeamentoPara(p) ? '' : legenda;
   }
 
   async configurarDestinoConversa(key, enabled) {

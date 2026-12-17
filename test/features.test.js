@@ -102,6 +102,8 @@ test('mapped Telegram chat receives uploads from its imported folder and unmappe
     const mapping = await folders.configurarDestinoConversa('c42', true);
     assert.equal(mapping.path, '/Telegram/Музыка группы');
     assert.deepEqual(await folders.canalPara('/Telegram/Музыка группы/Музыка/new.mp3'), ref);
+    assert.equal(folders.legendaPara('/Telegram/Музыка группы/Музыка/new.mp3', '📁 /Telegram/...'), '');
+    assert.equal(folders.legendaPara('/Другая папка/file.txt', '📁 /Другая папка/file.txt'), '📁 /Другая папка/file.txt');
     await folders.configurarDestinoConversa('c42', false);
     assert.equal(index.meta.uploadMappings.c42.off, true);
     await assert.rejects(
