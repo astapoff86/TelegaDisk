@@ -9,18 +9,6 @@ const { nomeSeguro } = require('./sync');
 const BACKUP_ROOT = '/Резервные копии';
 const IGNORAR = /^(thumbs\.db|desktop\.ini|\$recycle\.bin|system volume information|\.ds_store)$/i;
 
-function patternMatches(pattern, rel) {
-  const p = String(pattern || '').replace(/\\/g, '/').replace(/^\/+/, '');
-  const escaped = p.replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*\*\//g, '\u0000')
-    .replace(/\*\*/g, '\u0001')
-    .replace(/\*/g, '[^/]*')
-    .replace(/\?/g, '[^/]')
-    .replace(/\u0000/g, '(?:.*/)?')
-    .replace(/\u0001/g, '.*');
-  return new RegExp(`^${escaped}$`, 'i').test(rel);
-}
-
 class BackupPastas {
   constructor(engine) {
     this.e = engine;
@@ -75,13 +63,6 @@ class BackupPastas {
     if (!r) throw new Error('Правило резервного копирования не найдено.');
     if ('enabled' in patch) r.enabled = !!patch.enabled;
     if ('intervalMin' in patch) r.intervalMin = Math.max(15, Number(patch.intervalMin) || 60);
-    if ('includes' in patch) r.includes = this._normalizarPatterns(patch.includes);
-    if ('excludes' in patch) r.excludes = this._normalizarPatterns(patch.excludes);
-    if ('limitMBps' in patch) {
-      const limit = Number(patch.limitMBps);
-      if (!Number.isFinite(limit) || limit < 0 || limit > 1000) throw new Error('Лимит скорости должен быть числом от 0 до 1000 МБ/с.');
-      r.limitMBps = limit;
-    }
     this.e.saveConfig(this.e.config);
     this.e._emit();
     return r;
@@ -101,49 +82,7 @@ class BackupPastas {
 
   cancelar() { if (this.rodando) this._cancelar = true; }
 
-  _normalizarPatterns(value) {
-    const list = Array.isArray(value) ? value : String(value || '').split(',');
-    return [...new Set(list.map((item) => String(item).trim().replace(/\\/g, '/').replace(/^\/+/, '')).filter(Boolean))].slice(0, 100);
-  }
-
-  _isExcluded(rel, patterns) {
-    const segments = rel.split('/');
-    return segments.some((_segment, index) => {
-      const candidate = segments.slice(0, index + 1).join('/');
-      return patterns.some((pattern) => patternMatches(pattern, candidate));
-    });
-  }
-
-  async _waitForRate(rule, bytes, partSize) {
-    const rate = Number(rule.limitMBps) * 1024 * 1024;
-    if (!rate) return;
-    const now = Date.now();
-    const duration = Math.ceil((Math.min(bytes, partSize) / rate) * 1000);
-    const scheduledAt = this._rateNextAt || now + duration;
-    const wait = Math.max(0, scheduledAt - now);
-    if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
-    this._rateNextAt = Date.now() + duration;
-  }
-
-  async _uploadWithRetry(localPath, displayName, caption, onProgress, canalRef) {
-    let lastError;
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        return await this.e.tg.uploadFile(localPath, displayName, caption, onProgress, canalRef);
-      } catch (err) {
-        lastError = err;
-        const text = String(err.message || err.errorMessage || '');
-        if (/прогресса|длительность загрузки|Отменено/.test(text)) throw err;
-        if (attempt < 3) {
-          await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
-          if (this._cancelar) throw new Error('Отменено');
-        }
-      }
-    }
-    throw lastError;
-  }
-
-  async _coletarArquivos(rootDir, rel = '', acum = [], rule = {}) {
+  async _coletarArquivos(rootDir, rel = '', acum = []) {
     let entries;
     try { entries = await fsp.readdir(path.join(rootDir, rel), { withFileTypes: true }); }
     catch { return acum; }
@@ -152,11 +91,9 @@ class BackupPastas {
       if (IGNORAR.test(ent.name) || ent.name.startsWith('~$') || ent.name.endsWith('.tmp')) continue;
       if (ent.name === 'node_modules' || ent.name === '.git' || ent.name === 'TelegaDisk-Data') continue;
       const childRel = rel ? `${rel}/${ent.name}` : ent.name;
-      if (this._isExcluded(childRel, rule.excludes || [])) continue;
       const full = path.join(rootDir, childRel);
-      if (ent.isDirectory()) await this._coletarArquivos(rootDir, childRel, acum, rule);
+      if (ent.isDirectory()) await this._coletarArquivos(rootDir, childRel, acum);
       else if (ent.isFile()) {
-        if (rule.includes && rule.includes.length && !rule.includes.some((pattern) => patternMatches(pattern, childRel))) continue;
         try {
           const st = await fsp.stat(full);
           acum.push({ full, rel: childRel, size: st.size, mtime: Math.floor(st.mtimeMs) });
@@ -174,23 +111,20 @@ class BackupPastas {
 
     this.rodando = true;
     this._cancelar = false;
-    this._rateNextAt = 0;
     this.e._emit();
     let totalEnviados = 0;
 
     try {
+      const maxPart = this.e.partSize();
       for (const r of alvos) {
         if (this._cancelar) break;
-        const maxPart = r.limitMBps
-          ? Math.min(this.e.partSize(), Math.max(1024 * 1024, r.limitMBps * 1024 * 1024 * 5))
-          : this.e.partSize();
         if (!fs.existsSync(r.localPath)) {
           r.lastError = 'Локальная папка недоступна';
           this.e.saveConfig(this.e.config);
           continue;
         }
         r.lastError = null;
-        const arquivos = await this._coletarArquivos(r.localPath, '', [], r);
+        const arquivos = await this._coletarArquivos(r.localPath);
         const pendentes = arquivos.filter((f) => {
           const dest = `${r.remotePath}/${f.rel.split('/').map((s) => nomeSeguro(s)).join('/')}`;
           const ex = this.e.index.get(dest);
@@ -216,8 +150,7 @@ class BackupPastas {
             const old = this.e.index.putFile(dest, { size: 0, parts: [], mtime: f.mtime });
             await this.e.apagarOrfas(old);
           } else if (f.size <= maxPart) {
-            await this._waitForRate(r, f.size, maxPart);
-            const up = await this._uploadWithRetry(f.full, path.basename(dest), `📁 ${dest}`, null, canalRef);
+            const up = await this.e.tg.uploadFile(f.full, path.basename(dest), `📁 ${dest}`, null, canalRef);
             parts.push(canalRef ? { msgId: up.msgId, size: f.size, chat: canalRef, dono: true } : { msgId: up.msgId, size: f.size });
             const old = this.e.index.putFile(dest, { size: f.size, parts, mtime: f.mtime });
             await this.e.apagarOrfas(old);
@@ -243,8 +176,7 @@ class BackupPastas {
                 await new Promise((res) => ws.end(res));
                 try {
                   const pName = `${path.basename(dest)}.part${String(pIdx + 1).padStart(3, '0')}`;
-                  await this._waitForRate(r, len, maxPart);
-                  const up = await this._uploadWithRetry(tmpPart, pName, `📁 ${dest} (часть ${pIdx + 1}/${totalParts})`, null, canalRef);
+                  const up = await this.e.tg.uploadFile(tmpPart, pName, `📁 ${dest} (часть ${pIdx + 1}/${totalParts})`, null, canalRef);
                   parts.push(canalRef ? { msgId: up.msgId, size: len, chat: canalRef, dono: true } : { msgId: up.msgId, size: len });
                 } finally { fs.rmSync(tmpPart, { force: true }); }
               }
@@ -267,7 +199,6 @@ class BackupPastas {
       throw err;
     } finally {
       this.rodando = false;
-      this._rateNextAt = 0;
       this.progresso = null;
       this._cancelar = false;
       this.e._emit();
@@ -285,4 +216,4 @@ class BackupPastas {
   }
 }
 
-module.exports = { BackupPastas, BACKUP_ROOT, patternMatches };
+module.exports = { BackupPastas, BACKUP_ROOT };
