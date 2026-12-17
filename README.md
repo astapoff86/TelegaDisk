@@ -1,6 +1,8 @@
 # ТелегаДиск v1.0.0 RU
 
-Исходный код настольного приложения **ТелегаДиск** (Electron + GramJS + локальный WebDAV + rclone/WinFsp) для Windows 11.
+Настольное приложение **ТелегаДиск** для Windows 10/11: Telegram-хранилище, представленное как локальный диск через WebDAV, rclone и WinFsp.
+
+[Руководство пользователя](docs/USER-GUIDE.md) · [История изменений](CHANGELOG.md) · [Политика безопасности](SECURITY.md)
 
 ## Структура
 
@@ -18,14 +20,44 @@
 - `src/mount.js` — монтирование диска через rclone/WinFsp.
 - `renderer/` — интерфейс Windows 11 Settings.
 
-## Сборка
+## Быстрый запуск
 
-На ПК с Node.js 20+:
+Скачайте `TelegaDisk-1.0.0-RU-Portable.exe` из раздела Releases и запустите его на Windows 10/11.
 
-```bash
-npm install
-npm start
-npm run dist
+Portable-сборка хранит данные рядом с EXE в папке `TelegaDisk-Data`. Для полного режима монтирования установите WinFsp; rclone уже включён в portable-сборку.
+
+## Сборка на Windows
+
+На ПК с Node.js 20+ выполните:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\scripts\build-portable.ps1
 ```
 
-Перед сборкой положите `rclone.exe` и `winfsp.msi` в каталог `vendor/`.
+Скрипт скачивает официальные `rclone.exe` и `winfsp.msi`, устанавливает npm-зависимости и создаёт unsigned portable-файл в `dist/`.
+
+Для сборки с общими Telegram API-данными приложения перед запуском задайте переменные окружения:
+
+```powershell
+$env:TELEGADISK_API_ID = "123456"
+$env:TELEGADISK_API_HASH = "32_hex_characters"
+.\scripts\build-portable.ps1
+```
+
+API-данные пишутся только в собранную portable-сборку и не публикуются в репозиторий. Пользователь Telegram авторизуется только своим аккаунтом.
+
+## Сборка на Linux
+
+Для unsigned portable-сборки можно использовать Linux-кросс-сборку:
+
+```bash
+npm ci
+mkdir -p vendor
+curl -L https://github.com/rclone/rclone/releases/download/v1.76.1/rclone-v1.76.1-windows-amd64.zip -o /tmp/rclone.zip
+unzip -j /tmp/rclone.zip '*/rclone.exe' -d vendor
+curl -L https://github.com/winfsp/winfsp/releases/latest/download/winfsp-2.2.26323.msi -o vendor/winfsp.msi
+npm run dist:portable:unsigned
+```
+
+Результат: `dist/TelegaDisk-1.0.0-RU-Portable.exe`.

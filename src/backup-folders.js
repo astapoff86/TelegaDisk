@@ -9,6 +9,32 @@ const { nomeSeguro } = require('./sync');
 const BACKUP_ROOT = '/Резервные копии';
 const IGNORAR = /^(thumbs\.db|desktop\.ini|\$recycle\.bin|system volume information|\.ds_store)$/i;
 
+function patternMatches(pattern, relativePath) {
+  const normalizedPattern = String(pattern || '').trim().replace(/\\/g, '/').replace(/^\.?\//, '');
+  const normalizedPath = String(relativePath || '').replace(/\\/g, '/').replace(/^\.?\//, '');
+  if (!normalizedPattern) return true;
+  let regex = '^';
+  for (let i = 0; i < normalizedPattern.length; i++) {
+    const char = normalizedPattern[i];
+    if (char === '*' && normalizedPattern[i + 1] === '*') {
+      i++;
+      if (normalizedPattern[i + 1] === '/') {
+        i++;
+        regex += '(?:.*/)?';
+      } else {
+        regex += '.*';
+      }
+    } else if (char === '*') {
+      regex += '[^/]*';
+    } else if (char === '?') {
+      regex += '[^/]';
+    } else {
+      regex += char.replace(/[.*+?^${}()|[\]\\]/, '\\$&');
+    }
+  }
+  return new RegExp(regex + '$', 'i').test(normalizedPath);
+}
+
 class BackupPastas {
   constructor(engine) {
     this.e = engine;
@@ -63,6 +89,15 @@ class BackupPastas {
     if (!r) throw new Error('Правило резервного копирования не найдено.');
     if ('enabled' in patch) r.enabled = !!patch.enabled;
     if ('intervalMin' in patch) r.intervalMin = Math.max(15, Number(patch.intervalMin) || 60);
+    if ('limitMBps' in patch) {
+      const raw = patch.limitMBps;
+      if (raw !== '' && raw !== null && (!Number.isFinite(Number(raw)) || Number(raw) < 0 || Number(raw) > 1000)) {
+        throw new Error('Лимит скорости: укажите число от 0 до 1000 МБ/с.');
+      }
+      r.limitMBps = raw === '' || raw === null ? 0 : Number(raw);
+    }
+    if ('includePatterns' in patch) r.includePatterns = Array.isArray(patch.includePatterns) ? patch.includePatterns : [];
+    if ('excludePatterns' in patch) r.excludePatterns = Array.isArray(patch.excludePatterns) ? patch.excludePatterns : [];
     this.e.saveConfig(this.e.config);
     this.e._emit();
     return r;
@@ -82,7 +117,7 @@ class BackupPastas {
 
   cancelar() { if (this.rodando) this._cancelar = true; }
 
-  async _coletarArquivos(rootDir, rel = '', acum = []) {
+  async _coletarArquivos(rootDir, rel = '', acum = [], rule = null) {
     let entries;
     try { entries = await fsp.readdir(path.join(rootDir, rel), { withFileTypes: true }); }
     catch { return acum; }
@@ -92,11 +127,15 @@ class BackupPastas {
       if (ent.name === 'node_modules' || ent.name === '.git' || ent.name === 'TelegaDisk-Data') continue;
       const childRel = rel ? `${rel}/${ent.name}` : ent.name;
       const full = path.join(rootDir, childRel);
-      if (ent.isDirectory()) await this._coletarArquivos(rootDir, childRel, acum);
+      if (ent.isDirectory()) await this._coletarArquivos(rootDir, childRel, acum, rule);
       else if (ent.isFile()) {
         try {
           const st = await fsp.stat(full);
-          acum.push({ full, rel: childRel, size: st.size, mtime: Math.floor(st.mtimeMs) });
+          const include = !rule || !Array.isArray(rule.includePatterns) || !rule.includePatterns.length
+            || rule.includePatterns.some((pattern) => patternMatches(pattern, childRel));
+          const exclude = rule && Array.isArray(rule.excludePatterns)
+            && rule.excludePatterns.some((pattern) => patternMatches(pattern, childRel));
+          if (include && !exclude) acum.push({ full, rel: childRel, size: st.size, mtime: Math.floor(st.mtimeMs) });
         } catch {}
       }
     }
@@ -124,7 +163,7 @@ class BackupPastas {
           continue;
         }
         r.lastError = null;
-        const arquivos = await this._coletarArquivos(r.localPath);
+        const arquivos = await this._coletarArquivos(r.localPath, '', [], r);
         const pendentes = arquivos.filter((f) => {
           const dest = `${r.remotePath}/${f.rel.split('/').map((s) => nomeSeguro(s)).join('/')}`;
           const ex = this.e.index.get(dest);
@@ -216,4 +255,4 @@ class BackupPastas {
   }
 }
 
-module.exports = { BackupPastas, BACKUP_ROOT };
+module.exports = { BackupPastas, BACKUP_ROOT, patternMatches };

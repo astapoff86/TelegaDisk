@@ -1,0 +1,63 @@
+name: Build and publish portable release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Download rclone
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force vendor | Out-Null
+          Invoke-WebRequest "https://github.com/rclone/rclone/releases/download/v1.76.1/rclone-v1.76.1-windows-amd64.zip" -OutFile "$env:TEMP\rclone.zip"
+          Expand-Archive "$env:TEMP\rclone.zip" "$env:TEMP\rclone" -Force
+          Copy-Item (Get-ChildItem "$env:TEMP\rclone" -Filter rclone.exe -Recurse | Select-Object -First 1).FullName vendor\rclone.exe -Force
+
+      - name: Download WinFsp
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi" -OutFile vendor/winfsp.msi
+
+      - name: Create embedded API key
+        if: ${{ secrets.TELEGADISK_API_ID != '' && secrets.TELEGADISK_API_HASH != '' }}
+        shell: pwsh
+        env:
+          TELEGADISK_API_ID: ${{ secrets.TELEGADISK_API_ID }}
+          TELEGADISK_API_HASH: ${{ secrets.TELEGADISK_API_HASH }}
+        run: node -e "const { gravarChaveEmbutida } = require('./src/chave-api'); gravarChaveEmbutida(process.env.TELEGADISK_API_ID, process.env.TELEGADISK_API_HASH);"
+
+      - name: Install and test
+        run: |
+          npm ci
+          npm test
+
+      - name: Build portable EXE
+        run: npm run dist:portable
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TelegaDisk-Windows-x64
+          path: dist/*Portable.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*Portable.exe
