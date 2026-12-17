@@ -632,6 +632,11 @@ input[type="checkbox"].win-check {
   border-radius: 8px;
   overflow: hidden;
 }
+.transfer-queue {
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .list-row {
   display: flex;
   align-items: center;
