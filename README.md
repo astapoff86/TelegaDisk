@@ -1,6 +1,6 @@
 # ТелегаДиск 1.0.2
 
-**Файлы Telegram как обычный диск в Проводнике Windows.** Скачайте программу, войдите по QR-коду и копируйте файлы — Node.js и ручная настройка API не нужны.
+**Файлы Telegram как обычный диск в Проводнике Windows.** Скачайте программу, войдите по QR-коду и копируйте файлы.
 
 [![Скачать ТелегаДиск для Windows](https://img.shields.io/badge/Скачать-Windows%2010%2F11-blue?style=for-the-badge&logo=windows)](https://github.com/astapoff86/TelegaDisk/releases/latest/download/TelegaDisk-1.0.2-RU-Portable.exe)
 
