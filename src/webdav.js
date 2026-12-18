@@ -47,6 +47,7 @@ class DriveServer {
     this.server = null;
     this.port = 0;
     this.active = new Map();
+    this._orphanDeleteQueue = Promise.resolve();
     this._bwBucket = { tokens: 0, lastAt: Date.now() };
     this.transferQueue = new TransferQueue({
       directory: tmpDir,
@@ -488,12 +489,24 @@ class DriveServer {
     res.end();
   }
 
-  async _deleteOrphans(parts, strict = false) {
-    parts = [...(parts || []), ...this.index.drainExpiredVersionParts()];
+  _deleteOrphans(parts, strict = false) {
+    const pending = this._orphanDeleteQueue.then(
+      () => this._deleteOrphansNow(parts, strict),
+      () => this._deleteOrphansNow(parts, strict)
+    );
+    this._orphanDeleteQueue = pending.then(() => undefined, () => undefined);
+    return pending;
+  }
+
+  async _deleteOrphansNow(parts, strict = false) {
+    parts = [...(this.index.meta.pendingDeletes || []), ...(parts || []), ...this.index.drainExpiredVersionParts()];
+    const unique = new Map(parts.map((part) => [tagMsg(part), part]));
+    parts = [...unique.values()];
     if (!parts || !parts.length) return;
     const used = this.index.usedTags();
     const grupos = new Map();
     let deletedMessages = 0;
+    const pending = [];
     for (const x of parts) {
       if (x.chat && !x.dono) {
         if (!strict || !this.storage.isOutgoingMessage
@@ -501,22 +514,38 @@ class DriveServer {
       }
       if (used.has(tagMsg(x))) continue;
       const k = x.chat ? JSON.stringify(x.chat) : '';
-      if (!grupos.has(k)) grupos.set(k, new Set());
-      grupos.get(k).add(x.msgId);
+      if (!grupos.has(k)) grupos.set(k, new Map());
+      grupos.get(k).set(x.msgId, x);
     }
-    for (const [k, ids] of grupos) {
+    const groupEntries = [...grupos.entries()];
+    const savePending = () => {
+      const current = this.index.meta.pendingDeletes || [];
+      if (JSON.stringify(current) === JSON.stringify(pending)) return;
+      if (pending.length) this.index.meta.pendingDeletes = pending;
+      else delete this.index.meta.pendingDeletes;
+      this.index.changed();
+      this.index.saveNow();
+    };
+    for (let i = 0; i < groupEntries.length; i++) {
+      const [k, messages] = groupEntries[i];
+      const ids = [...messages.keys()];
       try {
-        await this.storage.deleteMessages([...ids], k ? JSON.parse(k) : null);
-        deletedMessages += ids.size;
+        await this.storage.deleteMessages(ids, k ? JSON.parse(k) : null);
+        deletedMessages += ids.length;
       } catch (e) {
         this.log('Не удалось удалить устаревшие сообщения', e.message);
+        pending.push(...messages.values());
         if (strict) {
+          for (const [, remaining] of groupEntries.slice(i + 1)) pending.push(...remaining.values());
+          savePending();
           const error = new Error(e.message || 'Не удалось удалить сообщения из Telegram.', { cause: e });
           error.deletedMessages = deletedMessages;
+          error.pendingParts = [...pending];
           throw error;
         }
       }
     }
+    savePending();
   }
 
   async _delete(req, res, p) {

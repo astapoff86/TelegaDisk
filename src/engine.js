@@ -829,6 +829,11 @@ class Engine {
     this._tBackupPastas = setInterval(() => { this.backups.cicloAutomatico().catch(() => {}); }, 5 * 60 * 1000);
     this._tBackupPastas1 = setTimeout(() => { this.backups.cicloAutomatico().catch(() => {}); }, 45 * 1000);
     this._tLixeira = setInterval(() => { this._purgarLixeiraExpirada().catch(() => {}); }, 60 * 60 * 1000);
+    this._tDeleteRetry = setInterval(() => {
+      if (this.server && this.index.meta.pendingDeletes?.length) {
+        this.server._deleteOrphans([]).catch((e) => this.log('Ошибка повтора удаления сообщений:', e.message));
+      }
+    }, 5 * 60 * 1000);
   }
 
   cicloPastas(completo) {
@@ -864,11 +869,17 @@ class Engine {
     clearInterval(this._tBusca); clearInterval(this._tSync); clearTimeout(this._tSync1);
     clearInterval(this._tPastas); clearTimeout(this._tPastas1);
     clearInterval(this._tBackupPastas); clearTimeout(this._tBackupPastas1);
-    clearInterval(this._tLixeira);
+    clearInterval(this._tLixeira); clearInterval(this._tDeleteRetry);
   }
 
   async _startServer() {
-    if (this.server) { this.server.storage = this.tg; return; }
+    if (this.server) {
+      this.server.storage = this.tg;
+      if (this.index.meta.pendingDeletes?.length) {
+        await this.server._deleteOrphans([]).catch((e) => this.log('Ошибка повтора удаления сообщений:', e.message));
+      }
+      return;
+    }
     this.token = crypto.randomBytes(24).toString('hex');
     const pa = this.pastas;
     this.server = new DriveServer({
@@ -897,6 +908,9 @@ class Engine {
     });
     await this.server.listen(0);
     this.log('Локальный сервер запущен на порту', this.server.port);
+    if (this.index.meta.pendingDeletes?.length) {
+      await this.server._deleteOrphans([]).catch((e) => this.log('Ошибка повтора удаления сообщений:', e.message));
+    }
   }
 
   async mount(letter) {

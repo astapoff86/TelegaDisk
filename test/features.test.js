@@ -11,12 +11,87 @@ const { Pastas } = require('../src/pastas');
 const { BackupPastas, patternMatches } = require('../src/backup-folders');
 const { TransferQueue } = require('../src/transfer-queue');
 const { DriveServer } = require('../src/webdav');
+const { showForegroundMessageBox } = require('../src/foreground-dialog');
 const { TelegramStorage, montarTransport } = require('../src/telegram');
 const { Api, HttpProxyTransport, WebProxyTransport } = require('teleproto');
 
 function tempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'telegadisk-test-'));
 }
+
+test('confirmation raises a hidden app above other windows and restores its previous state', async () => {
+  const calls = [];
+  let visible = false;
+  let minimized = false;
+  let alwaysOnTop = false;
+  const parent = {
+    isDestroyed: () => false,
+    isVisible: () => visible,
+    isMinimized: () => minimized,
+    isAlwaysOnTop: () => alwaysOnTop,
+    show() { visible = true; calls.push('show'); },
+    hide() { visible = false; calls.push('hide'); },
+    restore() { minimized = false; visible = true; calls.push('restore'); },
+    minimize() { minimized = true; calls.push('minimize'); },
+    setAlwaysOnTop(value, level) {
+      alwaysOnTop = value;
+      calls.push(value ? `top:${level}` : 'top:off');
+    },
+    moveTop() { calls.push('moveTop'); },
+    focus() { calls.push('focus'); },
+  };
+  const dialog = {
+    async showMessageBox(owner, options) {
+      assert.equal(owner, parent);
+      assert.equal(visible, true);
+      assert.equal(alwaysOnTop, true);
+      assert.equal(options.title, 'Подтверждение');
+      return { response: 1 };
+    },
+  };
+
+  const result = await showForegroundMessageBox(dialog, parent, { title: 'Подтверждение' });
+
+  assert.deepEqual(result, { response: 1 });
+  assert.deepEqual(calls, ['show', 'top:screen-saver', 'moveTop', 'focus', 'top:off', 'hide']);
+  assert.equal(visible, false);
+  assert.equal(alwaysOnTop, false);
+});
+
+test('confirmation dialogs are shown one at a time', async () => {
+  let releaseFirst;
+  let markStarted;
+  let calls = 0;
+  const firstStarted = new Promise((resolve) => { markStarted = resolve; });
+  const parent = {
+    isDestroyed: () => false,
+    isVisible: () => true,
+    isMinimized: () => false,
+    isAlwaysOnTop: () => false,
+    setAlwaysOnTop() {},
+    moveTop() {},
+    focus() {},
+  };
+  const dialog = {
+    showMessageBox() {
+      calls++;
+      if (calls === 1) {
+        markStarted();
+        return new Promise((resolve) => { releaseFirst = resolve; });
+      }
+      return Promise.resolve({ response: 1 });
+    },
+  };
+
+  const first = showForegroundMessageBox(dialog, parent, {});
+  await firstStarted;
+  const second = showForegroundMessageBox(dialog, parent, {});
+  await Promise.resolve();
+  assert.equal(calls, 1);
+  releaseFirst({ response: 0 });
+  await Promise.all([first, second]);
+  assert.equal(calls, 2);
+});
 
 test('version history retains ten prior file revisions and protects their Telegram parts', () => {
   const dir = tempDir();
@@ -447,6 +522,95 @@ test('drive deletion restores the index when Telegram rejects deletion before de
     await assert.rejects(server._delete({}, response, '/photo.jpg'), /Telegram недоступен/);
     assert.ok(index.get('/photo.jpg'));
     assert.deepEqual(index.get('/photo.jpg').parts, [{ msgId: 1, dono: true }]);
+  } finally {
+    clearTimeout(index._saveTimer);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('drive deletion persists and retries Telegram messages left after a partial failure', async () => {
+  const dir = tempDir();
+  const index = new IndexStore(path.join(dir, 'index.json'));
+  const deleted = [];
+  let failSecondChat = true;
+  const server = new DriveServer({
+    index,
+    storage: {
+      async deleteMessages(ids, chat) {
+        if (chat.id === '43' && failSecondChat) throw new Error('Telegram недоступен');
+        deleted.push({ ids, chat });
+      },
+    },
+    tmpDir: dir,
+    ganchos: {},
+    opcoes: { confirmDelete: async () => true },
+  });
+  index.putFile('/archive.bin', {
+    size: 2,
+    parts: [
+      { msgId: 7, size: 1, chat: { type: 'channel', id: '42' }, dono: true },
+      { msgId: 8, size: 1, chat: { type: 'channel', id: '43' }, dono: true },
+    ],
+    mtime: 1,
+  });
+  const response = { writeHead() {}, end() {} };
+
+  try {
+    await assert.rejects(
+      server._delete({}, response, '/archive.bin'),
+      (error) => error.message === 'Telegram недоступен' && error.deletedMessages === 1
+    );
+    assert.equal(index.get('/archive.bin'), null);
+    assert.deepEqual(index.meta.pendingDeletes.map((part) => part.msgId), [8]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(index.file, 'utf8')).meta.pendingDeletes.map((part) => part.msgId), [8]);
+
+    failSecondChat = false;
+    await server._deleteOrphans([]);
+    assert.equal(index.meta.pendingDeletes, undefined);
+    assert.deepEqual(deleted.map(({ ids }) => ids), [[7], [8]]);
+  } finally {
+    clearTimeout(index._saveTimer);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('orphan-message deletion requests run sequentially', async () => {
+  const dir = tempDir();
+  const index = new IndexStore(path.join(dir, 'index.json'));
+  let releaseFirst;
+  let firstStarted;
+  let calls = 0;
+  let active = 0;
+  let maxActive = 0;
+  const started = new Promise((resolve) => { firstStarted = resolve; });
+  const server = new DriveServer({
+    index,
+    storage: {
+      async deleteMessages() {
+        calls++;
+        active++;
+        maxActive = Math.max(maxActive, active);
+        if (calls === 1) {
+          firstStarted();
+          await new Promise((resolve) => { releaseFirst = resolve; });
+        }
+        active--;
+      },
+    },
+    tmpDir: dir,
+    ganchos: {},
+    opcoes: {},
+  });
+
+  try {
+    const first = server._deleteOrphans([{ msgId: 1, dono: true }]);
+    await started;
+    const second = server._deleteOrphans([{ msgId: 2, dono: true }]);
+    await Promise.resolve();
+    assert.equal(maxActive, 1);
+    releaseFirst();
+    await Promise.all([first, second]);
+    assert.equal(maxActive, 1);
   } finally {
     clearTimeout(index._saveTimer);
     fs.rmSync(dir, { recursive: true, force: true });

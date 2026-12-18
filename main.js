@@ -6,6 +6,7 @@ const { Engine } = require('./src/engine');
 const { spawn } = require('child_process');
 const { winfspInstalled } = require('./src/mount');
 const { lerChaveEmbutida } = require('./src/chave-api');
+const { showForegroundMessageBox } = require('./src/foreground-dialog');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
@@ -193,7 +194,7 @@ async function doMount(letter) {
 async function quitApp() {
   const busy = engine && ((engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo')) || engine.backups.rodando);
   if (busy) {
-    const r = await dialog.showMessageBox(win, {
+    const r = await showForegroundMessageBox(dialog, win, {
       type: 'warning', buttons: ['Подождать', 'Выйти всё равно'], defaultId: 0, cancelId: 0,
       title: 'Выполняется передача файлов',
       message: 'Сейчас отправляются файлы в Telegram. Если выйти сейчас, незавершённые файлы придётся отправить повторно.',
@@ -221,7 +222,7 @@ app.whenReady().then(async () => {
     dataDir, rclonePath, config,
     saveConfig: (c) => { config = c; saveConfig(c); },
     confirmDelete: async ({ path: filePath, count }) => {
-      const result = await dialog.showMessageBox(win, {
+      const result = await showForegroundMessageBox(dialog, win, {
         type: 'warning',
         buttons: ['Удалить безвозвратно', 'Отмена'],
         defaultId: 1,
