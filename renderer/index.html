@@ -2,7 +2,7 @@
 <html lang="ru" data-theme="light">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; media-src 'self' data:; style-src 'self' 'unsafe-inline'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; media-src 'self' data: http://127.0.0.1:*; style-src 'self' 'unsafe-inline'">
   <title>ТелегаДиск</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -200,6 +200,10 @@
           <svg class="ic" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><line x1="10.4" y1="10.4" x2="14" y2="14"/></svg>
           <span>Поиск файлов</span>
         </button>
+        <button class="nav-item" data-page="music">
+          <svg class="ic" viewBox="0 0 16 16"><path d="M6 12V3l8-1v9"/><circle cx="4" cy="12" r="2"/><circle cx="12" cy="11" r="2"/></svg>
+          <span>Музыка</span>
+        </button>
         <button class="nav-item" data-page="vault">
           <svg class="ic" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
           <span>Сейф</span>
@@ -230,6 +234,9 @@
 
     <!-- Правая область контента -->
     <div class="content-pane">
+      <div class="main-toolbar">
+        <button class="btn btn-sm" id="btn-main-logout">Выйти из аккаунта</button>
+      </div>
       <div class="page-wrap">
 
         <!-- Глобальный InfoBar ошибок -->
@@ -386,6 +393,28 @@
           </div>
         </section>
 
+        <section id="page-music" class="page-sec hidden">
+          <div class="page-header">
+            <div>
+              <h2 class="page-title">Музыка из Telegram</h2>
+              <p class="page-subtitle">Потоковое воспроизведение аудио из выбранных для синхронизации чатов. Файлы не скачиваются целиком заранее.</p>
+            </div>
+            <button class="btn" id="btn-music-refresh">Обновить список</button>
+          </div>
+          <div class="w-card music-player">
+            <div class="music-now" id="music-now">Выберите аудиозапись из списка</div>
+            <audio id="music-audio" controls preload="metadata"></audio>
+            <div class="setting-right">
+              <button class="btn btn-sm" id="btn-music-prev">Предыдущая</button>
+              <button class="btn btn-sm" id="btn-music-next">Следующая</button>
+            </div>
+          </div>
+          <div class="w-card compact">
+            <input id="music-search" type="search" placeholder="Поиск по названию или чату..." aria-label="Поиск музыки" style="width:100%">
+          </div>
+          <div class="list-box" id="music-list"><div class="list-empty">Нажмите «Обновить список» для поиска аудио.</div></div>
+        </section>
+
         <!-- ===================== СТРАНИЦА 3: СЕЙФ AES-256-GCM ===================== -->
         <section id="page-vault" class="page-sec hidden">
           <div class="page-header">
@@ -523,11 +552,15 @@
           <div class="w-card compact" style="margin-bottom:8px">
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
               <input id="chat-busca" type="text" placeholder="Фильтр по названию чата или канала..." style="flex:1;min-width:200px">
+              <select id="chat-sort" aria-label="Сортировка чатов">
+                <option value="title">По алфавиту</option>
+                <option value="telegram">По активности в Telegram</option>
+              </select>
               <button class="btn btn-sm" id="btn-load-chats">Обновить список</button>
               <button class="btn btn-sm" id="btn-mark-mine">Мои каналы</button>
               <button class="btn btn-sm" id="btn-mark-none">Снять отметки</button>
             </div>
-            <div class="setting-desc" style="margin-top:8px">«Синхронизировать» импортирует уже опубликованные файлы. Кнопка «Загрузка сюда» назначает чат для новых файлов: копируйте их в указанную папку на диске ТелегаДиск, и они появятся в Telegram как сообщения. Отправка зависит от прав вашего аккаунта в чате.</div>
+            <div class="setting-desc" style="margin-top:8px">Каналы не отмечаются автоматически: включите только те, чьи файлы хотите импортировать. «Синхронизировать» импортирует уже опубликованные файлы. Кнопка «Загрузка сюда» назначает чат для новых файлов: копируйте их в указанную папку на диске ТелегаДиск, и они появятся в Telegram как сообщения. Отправка зависит от прав вашего аккаунта в чате.</div>
           </div>
 
           <div class="list-box" id="chat-lista"></div>
@@ -759,6 +792,25 @@
       </div>
     </div>
   </main>
+
+  <div id="sync-setup-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sync-setup-title">
+    <div class="modal-card">
+      <h2 id="sync-setup-title">Выберите чаты для первой синхронизации</h2>
+      <p class="page-subtitle">Ничего не импортируется без вашего выбора. Отметьте только каналы, группы или «Избранное», откуда хотите добавить файлы на диск.</p>
+      <div class="sync-setup-tools">
+        <input id="sync-setup-search" type="search" placeholder="Найти чат или канал..." aria-label="Поиск чатов">
+        <button class="btn btn-sm" id="sync-setup-mine">Мои каналы</button>
+      </div>
+      <div id="sync-setup-list" class="sync-setup-list" aria-live="polite">
+        <div class="list-empty">Загрузка списка Telegram...</div>
+      </div>
+      <button class="btn btn-sm hidden" id="sync-setup-retry">Повторить загрузку списка</button>
+      <div class="modal-actions">
+        <button class="btn" id="sync-setup-skip">Пропустить</button>
+        <button class="btn btn-accent" id="sync-setup-save">Сохранить выбор и начать синхронизацию</button>
+      </div>
+    </div>
+  </div>
 
   <script src="app.js"></script>
 </body>

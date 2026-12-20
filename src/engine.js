@@ -105,6 +105,7 @@ class Engine {
       phone: this._phone || '',
       qr: this.qr,
       channel: this.config.channel ? { title: this.config.channel.title } : null,
+      syncSetupPending: this.config.syncSetupComplete !== true,
       mounted: this.mounter.letter ? { letter: this.mounter.letter, mode: this.mounter.mode, readOnly: !!this.mounter.readOnly } : null,
       readOnly: !!this.config.readOnly,
       bwLimitMBps: Number(this.config.bwLimitMBps) || 0,
@@ -763,11 +764,47 @@ class Engine {
     const destinations = this.index.meta.uploadMappings || {};
     for (const c of lista) {
       const s = salvas?.[c.key];
-      c.on = s ? !!s.on : (!salvas && (c.kind === 'salvas' || c.criador));
+      c.on = this.config.syncSetupComplete !== true && s ? false : !!s?.on;
       c.jaSincronizada = !!(s && s.lastId);
       c.uploadPath = destinations[c.key] && !destinations[c.key].off ? destinations[c.key].path : null;
     }
     return lista;
+  }
+
+  listarMusica() {
+    if (!this.tg || !this.server) throw new Error('Сначала войдите в аккаунт Telegram.');
+    const chats = this.index.meta.sync?.chats || {};
+    const tracks = [];
+    for (const node of this.index.nodes.values()) {
+      if (node.type !== 'file' || dentroDoCofre(node.path)) continue;
+      const ext = path.extname(node.path).toLowerCase();
+      if (!['.mp3', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.wav', '.flac'].includes(ext)) continue;
+      const source = (node.parts || []).find((part) => part.chat);
+      if (!source) continue;
+      const ref = source.chat;
+      const key = ref.type === 'self' ? 'self' : (ref.type === 'channel' ? 'c' : ref.type === 'chat' ? 'g' : 'u') + ref.id;
+      const chat = chats[key];
+      if (!chat?.on) continue;
+      tracks.push({
+        path: node.path,
+        title: baseOf(node.path),
+        chat: chat.title || 'Telegram',
+        size: node.size || 0,
+        mtime: node.mtime || 0,
+        url: this.server.createPlaybackUrl(node.path),
+      });
+    }
+    return tracks.sort((a, b) => a.title.localeCompare(b.title, 'ru', { sensitivity: 'base' }));
+  }
+
+  concluirConfiguracaoSync(conversas) {
+    if (!Array.isArray(conversas)) throw new Error('Список чатов для синхронизации некорректен.');
+    this.config.syncSetupComplete = true;
+    this.saveConfig(this.config);
+    this.salvarSync({ conversas });
+    const selected = conversas.filter((c) => c && c.on).length;
+    this._emit();
+    return { selected };
   }
 
   configurarDestinoConversa(key, enabled) {
@@ -820,7 +857,11 @@ class Engine {
     this._pararTimers();
     this._parando = false;
     this._tBusca = setInterval(() => { if (!this._sync) this.buscarMudancas().catch((e) => this.log('Ошибка проверки изменений:', e.message)); }, 60 * 1000);
-    const auto = () => { if (this.config.syncAuto !== false && this._syncInfo().marcadas) this.sincronizar().catch(() => {}); };
+    const auto = () => {
+      if (this.config.syncSetupComplete === true && this.config.syncAuto !== false && this._syncInfo().marcadas) {
+        this.sincronizar().catch(() => {});
+      }
+    };
     this._tSync = setInterval(auto, 15 * 60 * 1000);
     this._tSync1 = setTimeout(auto, 20 * 1000);
     const pastas = () => { if (!this._sync) this.cicloPastas(false).catch((e) => this.log('Папки-каналы:', e.errorMessage || e.message)); };
@@ -1002,6 +1043,7 @@ class Engine {
     await this.shutdown();
     if (this.tg) { await this.tg.connect().catch(() => {}); await this.tg.logout(); await this.tg.disconnect(); }
     this.config.session = ''; this.config.channel = null; this.config.lastBackupMsgId = null;
+    this.config.syncSetupComplete = false;
     delete this.config.vaultKey;
     this.saveConfig(this.config);
     try { fs.rmSync(path.join(this.dataDir, 'indice.json'), { force: true }); } catch {}

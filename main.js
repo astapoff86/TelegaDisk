@@ -60,6 +60,13 @@ function saveConfig(cfg) {
   fs.renameSync(tmp, configFile);
 }
 
+function clearLocalUsageData() {
+  for (const entry of fs.readdirSync(dataDir, { withFileTypes: true })) {
+    if (entry.name === path.basename(configFile)) continue;
+    fs.rmSync(path.join(dataDir, entry.name), { recursive: true, force: true });
+  }
+}
+
 let win = null;
 let tray = null;
 let engine = null;
@@ -307,10 +314,12 @@ ipcMain.handle('mostrarItemDisco', wrap((p) => {
 ipcMain.handle('letras', wrap(() => engine.refreshLetters()));
 ipcMain.handle('backup', wrap(() => engine.backupNow()));
 ipcMain.handle('conversas', wrap(() => engine.listarConversas()));
+ipcMain.handle('listarMusica', wrap(() => engine.listarMusica()));
 ipcMain.handle('salvarSync', wrap((o) => engine.salvarSync(o)));
 ipcMain.handle('configurarDestinoConversa', wrap((key, enabled) => engine.configurarDestinoConversa(key, enabled)));
 ipcMain.handle('sincronizar', wrap(() => { engine.sincronizar().catch((e) => send('erro', traduz(e))); return true; }));
 ipcMain.handle('buscarMudancas', wrap(() => engine.buscarMudancas()));
+ipcMain.handle('concluirConfiguracaoSync', wrap((conversas) => engine.concluirConfiguracaoSync(conversas)));
 ipcMain.handle('reativarPasta', wrap((k) => engine.reativarPasta(k)));
 ipcMain.handle('pesquisar', wrap((o) => engine.pesquisar(o?.q, o?.cat)));
 ipcMain.handle('cofreConfigurar', wrap((o) => engine.configurarCofre(o?.password, !!o?.remember)));
@@ -370,5 +379,21 @@ ipcMain.handle('salvarOpcoes', wrap((o) => {
   if ('autoStart' in o) app.setLoginItemSettings({ openAtLogin: !!o.autoStart, path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--oculto'] });
   saveConfig(config); engine._emit(); return true;
 }));
-ipcMain.handle('sair', wrap(async () => { await engine.logout(); }));
+ipcMain.handle('sair', wrap(async () => {
+  const result = await showForegroundMessageBox(dialog, win, {
+    type: 'warning',
+    buttons: ['Выйти и закрыть', 'Отмена'],
+    defaultId: 1,
+    cancelId: 1,
+    title: 'Выход из аккаунта',
+    message: 'Выйти из Telegram и закрыть ТелегаДиск?',
+    detail: 'Локальная сессия, журнал, кэш и индекс будут удалены. Файлы в Telegram и настройки приложения сохранятся. Для следующего входа потребуется снова авторизоваться в Telegram.',
+  });
+  if (result.response !== 0) return false;
+  await engine.logout();
+  clearLocalUsageData();
+  quitting = true;
+  app.quit();
+  return true;
+}));
 ipcMain.handle('abrirDados', wrap(() => shell.openPath(dataDir)));

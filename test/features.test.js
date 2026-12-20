@@ -12,12 +12,98 @@ const { BackupPastas, patternMatches } = require('../src/backup-folders');
 const { TransferQueue } = require('../src/transfer-queue');
 const { DriveServer } = require('../src/webdav');
 const { showForegroundMessageBox } = require('../src/foreground-dialog');
+const { Engine } = require('../src/engine');
 const { TelegramStorage, montarTransport } = require('../src/telegram');
 const { Api, HttpProxyTransport, WebProxyTransport } = require('teleproto');
 
 function tempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'telegadisk-test-'));
 }
+
+test('conversation sync is opt-in by default and preserves explicit selections', async () => {
+  const conversations = [
+    { key: 'self', title: 'Избранное', kind: 'salvas', criador: true, ref: { type: 'self' } },
+    { key: 'c1', title: 'Мой канал', kind: 'canal', criador: true, ref: { type: 'channel', id: '1' } },
+    { key: 'c2', title: 'Чужой канал', kind: 'canal', criador: false, ref: { type: 'channel', id: '2' } },
+  ];
+  const engine = {
+    tg: { async listarConversas() { return conversations; } },
+    index: { meta: {} },
+    config: { syncSetupComplete: false },
+  };
+
+  assert.deepEqual(
+    (await Engine.prototype.listarConversas.call(engine)).map(({ key, on }) => [key, on]),
+    [['self', false], ['c1', false], ['c2', false]]
+  );
+
+  engine.index.meta.sync = { chats: { c1: { on: true }, c2: { on: false } } };
+  engine.config.syncSetupComplete = true;
+  assert.deepEqual(
+    (await Engine.prototype.listarConversas.call(engine)).map(({ key, on }) => [key, on]),
+    [['self', false], ['c1', true], ['c2', false]]
+  );
+});
+
+test('music library includes only audio from chats selected for sync', () => {
+  const nodes = [
+    { path: '/Telegram/Избранное/Музыка/song.mp3', type: 'file', size: 4, parts: [{ msgId: 1, chat: { type: 'self' } }] },
+    { path: '/Telegram/Другой канал/Музыка/hidden.ogg', type: 'file', size: 4, parts: [{ msgId: 2, chat: { type: 'channel', id: '42' } }] },
+    { path: '/Telegram/Мой канал/Документы/readme.txt', type: 'file', size: 4, parts: [{ msgId: 3, chat: { type: 'channel', id: '42' } }] },
+  ];
+  const engine = {
+    tg: {},
+    server: { createPlaybackUrl: (filePath) => `stream:${filePath}` },
+    index: {
+      meta: { sync: { chats: { self: { on: true, title: 'Избранное' }, c42: { on: false, title: 'Другой канал' } } } },
+      nodes: new Map(nodes.map((node) => [node.path, node])),
+    },
+  };
+
+  assert.deepEqual(Engine.prototype.listarMusica.call(engine), [{
+    path: nodes[0].path,
+    title: 'song.mp3',
+    chat: 'Избранное',
+    size: 4,
+    mtime: 0,
+    url: `stream:${nodes[0].path}`,
+  }]);
+});
+
+test('playback URLs stream audio ranges without exposing WebDAV access', async () => {
+  const dir = tempDir();
+  const index = new IndexStore(path.join(dir, 'index.json'));
+  const server = new DriveServer({
+    index,
+    storage: {
+      async *readRange(_part, start, end) {
+        yield Buffer.from('song').subarray(start, end + 1);
+      },
+    },
+    tmpDir: dir,
+    token: 'webdav-secret',
+    ganchos: {},
+  });
+  index.mkdirp('/Telegram/Music', true);
+  index.putFile('/Telegram/Music/song.mp3', { size: 4, parts: [{ msgId: 1, size: 4 }] });
+
+  try {
+    await server.listen();
+    const url = server.createPlaybackUrl('/Telegram/Music/song.mp3');
+    const response = await fetch(url, { headers: { Range: 'bytes=1-2' } });
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get('content-type'), 'audio/mpeg');
+    assert.equal(await response.text(), 'on');
+
+    const unauthorized = await fetch(`http://127.0.0.1:${server.port}/`);
+    assert.equal(unauthorized.status, 401);
+    assert.throws(() => server.createPlaybackUrl('/Telegram/Music/document.txt'), /недоступен/);
+  } finally {
+    await server.close();
+    clearTimeout(index._saveTimer);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('confirmation raises a hidden app above other windows and restores its previous state', async () => {
   const calls = [];

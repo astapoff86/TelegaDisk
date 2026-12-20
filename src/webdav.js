@@ -30,7 +30,8 @@ const hrefOf = (p, isDir) => {
   return isDir && !enc.endsWith('/') ? enc + '/' : enc;
 };
 
-const MIME = { '.txt': 'text/plain; charset=utf-8', '.html': 'text/html', '.json': 'application/json', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mkv': 'video/x-matroska', '.mp3': 'audio/mpeg', '.pdf': 'application/pdf', '.zip': 'application/zip' };
+const MIME = { '.txt': 'text/plain; charset=utf-8', '.html': 'text/html', '.json': 'application/json', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mkv': 'video/x-matroska', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg', '.wav': 'audio/wav', '.flac': 'audio/flac', '.pdf': 'application/pdf', '.zip': 'application/zip' };
+const PLAYABLE_AUDIO = new Set(['.mp3', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.wav', '.flac']);
 
 const tagParte = (x) => (x.chat ? `${x.chat.type[0]}${x.chat.id || ''}.${x.msgId}` : x.msgId);
 
@@ -47,6 +48,7 @@ class DriveServer {
     this.server = null;
     this.port = 0;
     this.active = new Map();
+    this.playbackTokens = new Map();
     this._orphanDeleteQueue = Promise.resolve();
     this._bwBucket = { tokens: 0, lastAt: Date.now() };
     this.transferQueue = new TransferQueue({
@@ -188,6 +190,20 @@ class DriveServer {
 
   close() { return new Promise((r) => (this.server ? this.server.close(() => r()) : r())); }
 
+  createPlaybackUrl(filePath) {
+    const node = this.index.get(filePath);
+    if (!node || node.type !== 'file' || !PLAYABLE_AUDIO.has(path.extname(node.path).toLowerCase())) {
+      throw new Error('Аудиофайл недоступен для воспроизведения.');
+    }
+    const now = Date.now();
+    for (const [token, entry] of this.playbackTokens) {
+      if (entry.expiresAt <= now) this.playbackTokens.delete(token);
+    }
+    const token = crypto.randomBytes(24).toString('hex');
+    this.playbackTokens.set(token, { path: node.path, expiresAt: now + 60 * 60 * 1000 });
+    return `http://127.0.0.1:${this.port}/_telegadisk-player/${token}`;
+  }
+
   _fail(res, e) {
     const map = { ENOENT: 404, EEXIST: 412, EISDIR: 405, ENOTDIR: 409, EPERM: 403, EINVAL: 400, ELOCKED: 423 };
     const code = map[e.code] || 500;
@@ -244,6 +260,15 @@ class DriveServer {
   }
 
   async _handle(req, res) {
+    const playbackMatch = /^\/_telegadisk-player\/([a-f0-9]{48})$/.exec(new URL(req.url, 'http://x').pathname);
+    if (playbackMatch) {
+      const playback = this.playbackTokens.get(playbackMatch[1]);
+      if (playback && playback.expiresAt > Date.now() && ['GET', 'HEAD'].includes(req.method)) {
+        return this._get(req, res, playback.path);
+      }
+      res.writeHead(404);
+      return res.end();
+    }
     if (this.token) {
       const auth = req.headers.authorization || '';
       if (auth !== `Bearer ${this.token}`) { res.writeHead(401, { 'WWW-Authenticate': 'Bearer' }); return res.end(); }
