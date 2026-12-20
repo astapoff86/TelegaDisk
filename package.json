@@ -1,7 +1,7 @@
 {
   "name": "telegadisk",
   "productName": "ТелегаДиск",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "ТелегаДиск — виртуальный диск в Проводнике Windows 11 на базе Telegram (AES-256, Корзина, Автобэкап, Прокси)",
   "main": "main.js",
   "author": "TelegaDisk RU (MIT)",

@@ -192,6 +192,36 @@ test('Telegram deletion revokes basic-group messages and previewPart reads the b
   assert.deepEqual(await storage.previewPart({ msgId: 12 }), Buffer.from('jpeg'));
 });
 
+test('Telegram index backups are not pinned and old index messages can be unpinned', async () => {
+  const dir = tempDir();
+  const storage = Object.create(TelegramStorage.prototype);
+  const requests = [];
+  storage.peer = { channelId: 42 };
+  storage.client = { async invoke(request) { requests.push(request); } };
+  storage.uploadFile = async (filePath, fileName, caption) => {
+    assert.equal(fileName, 'telegadisk-index.json');
+    assert.equal(caption, '#telegadisk-v1 индекс rev 3');
+    assert.equal(JSON.parse(fs.readFileSync(filePath, 'utf8')).rev, 3);
+    return { msgId: 12 };
+  };
+
+  try {
+    assert.equal(await storage.backupIndex({ rev: 3 }, dir), 12);
+    assert.equal(requests.length, 0);
+
+    await storage.unpinMessage(11);
+    assert.equal(requests.length, 1);
+    assert.ok(requests[0] instanceof Api.messages.UpdatePinnedMessage);
+    assert.equal(requests[0].peer, storage.peer);
+    assert.equal(requests[0].id, 11);
+    assert.equal(requests[0].silent, true);
+    assert.equal(requests[0].unpin, true);
+    assert.equal(fs.existsSync(path.join(dir, 'telegadisk-index.json')), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('mapped Telegram chat receives uploads from its imported folder and unmapped imports are blocked', async () => {
   const dir = tempDir();
   const index = new IndexStore(path.join(dir, 'index.json'));

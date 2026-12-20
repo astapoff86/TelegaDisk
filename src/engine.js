@@ -986,7 +986,14 @@ class Engine {
       this.config.lastBackupMsgId = id;
       this.saveConfig(this.config);
       this._gravarBase(json);
-      if (old && old !== id) await this.tg.deleteMessages([old]).catch(() => {});
+      if (old && old !== id) {
+        try {
+          await this.tg.unpinMessage(old);
+          await this.tg.deleteMessages([old]);
+        } catch (e) {
+          this.log('Не удалось удалить старую копию индекса из Telegram:', e.message);
+        }
+      }
       this.log('Индекс сохранён в Telegram (ревизия', this.index.rev + ').');
     }).finally(() => { this._backingUp = false; });
   }

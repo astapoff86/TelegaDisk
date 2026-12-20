@@ -338,6 +338,15 @@ class TelegramStorage {
     }
   }
 
+  async unpinMessage(msgId) {
+    await this.client.invoke(new Api.messages.UpdatePinnedMessage({
+      peer: this.peer,
+      id: msgId,
+      silent: true,
+      unpin: true,
+    }));
+  }
+
   async isOutgoingMessage(ref, msgId) {
     const [msg] = await this.client.getMessages(this._peerDe(ref), { ids: [msgId] });
     return !!(msg && msg.out);
@@ -630,7 +639,6 @@ class TelegramStorage {
     const p = path.join(tmpDir, INDEX_FILE_NAME);
     fs.writeFileSync(p, JSON.stringify(json));
     const { msgId } = await this.uploadFile(p, INDEX_FILE_NAME, `${CHANNEL_MARK} индекс rev ${json.rev}`);
-    try { await this.client.invoke(new Api.messages.UpdatePinnedMessage({ peer: this.peer, id: msgId, silent: true })); } catch {}
     try { fs.unlinkSync(p); } catch {}
     return msgId;
   }
