@@ -117,12 +117,32 @@ class TelegramStorage {
     this.client.setLogLevel('error');
     this.peer = null;
     this._msgCache = new Map();
+    this._msgCacheMax = 500;
     this._login = null;
     this.previas = cacheDir ? new Previas(cacheDir) : null;
     this._filaPrev = [];
     this._naFila = new Set();
     this._trabalhando = 0;
     this._regioes = new Map();
+    this._regioesMax = 200;
+  }
+
+  _msgCacheSet(key, value) {
+    this._msgCache.set(key, value);
+    if (this._msgCache.size > this._msgCacheMax) {
+      const oldest = [...this._msgCache.entries()]
+        .sort((a, b) => (a[1].at || 0) - (b[1].at || 0))
+        .slice(0, this._msgCache.size - this._msgCacheMax);
+      for (const [k] of oldest) this._msgCache.delete(k);
+    }
+  }
+
+  _regioesSet(key, value) {
+    this._regioes.set(key, value);
+    if (this._regioes.size > this._regioesMax) {
+      const firstKey = this._regioes.keys().next().value;
+      this._regioes.delete(firstKey);
+    }
   }
 
   sessionString() { return this.client.session.save(); }
@@ -280,9 +300,9 @@ class TelegramStorage {
       idleTimer = setTimeout(() => {
         if (timedOut) return;
         timedOut = true;
-        rejectUpload(new Error('Загрузка в Telegram остановилась без прогресса более 30 минут. Проверьте сеть и повторите передачу.'));
+        rejectUpload(new Error('Загрузка в Telegram остановилась без прогресса более 5 минут. Проверьте сеть и повторите передачу.'));
         this.client.disconnect().catch(() => {});
-      }, 30 * 60 * 1000);
+      }, 5 * 60 * 1000);
     };
     let rejectUpload = () => {};
     const uploadPromise = new Promise((resolve, reject) => {
@@ -304,9 +324,9 @@ class TelegramStorage {
     absoluteTimer = setTimeout(() => {
       if (timedOut) return;
       timedOut = true;
-      rejectUpload(new Error('Общая длительность загрузки превысила 2 часа. Повторите передачу позже.'));
+      rejectUpload(new Error('Общая длительность загрузки превысила 1 час. Повторите передачу позже.'));
       this.client.disconnect().catch(() => {});
-    }, 2 * 60 * 60 * 1000);
+    }, 60 * 60 * 1000);
     let msg;
     try {
       msg = await uploadPromise;
@@ -315,7 +335,7 @@ class TelegramStorage {
       if (absoluteTimer) clearTimeout(absoluteTimer);
       if (signal) signal.removeEventListener('abort', cancelUpload);
     }
-    this._msgCache.set((ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + msg.id, { msg, at: Date.now() });
+    this._msgCacheSet((ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + msg.id, { msg, at: Date.now() });
     return { msgId: msg.id, size };
   }
 
@@ -336,6 +356,15 @@ class TelegramStorage {
       }
       slice.forEach((id) => this._msgCache.delete(pre + ':' + id));
     }
+  }
+
+  async unpinMessage(msgId) {
+    await this.client.invoke(new Api.messages.UpdatePinnedMessage({
+      peer: this.peer,
+      id: msgId,
+      silent: true,
+      unpin: true,
+    }));
   }
 
   async isOutgoingMessage(ref, msgId) {
@@ -417,7 +446,7 @@ class TelegramStorage {
     if (!msg || !msg.media || !(msg.media.document || msg.media.photo)) {
       throw Object.assign(new Error(`Сообщение ${msgId} не найдено (возможно, удалено в Telegram)`), { code: 'ENOENT' });
     }
-    this._msgCache.set(ck, { msg, at: Date.now() });
+    this._msgCacheSet(ck, { msg, at: Date.now() });
     return msg;
   }
 
@@ -483,7 +512,7 @@ class TelegramStorage {
     for (let o = Math.floor(r.inicio / CHUNK) * CHUNK; o < r.inicio + r.tam && offs.length < 6; o += CHUNK) {
       if (o > 0 && (!size || o < size)) offs.push(o);
     }
-    if (offs.length) this._regioes.set(this._chavePrev(part), new Set(offs));
+    if (offs.length) this._regioesSet(this._chavePrev(part), new Set(offs));
     return offs;
   }
 
@@ -533,7 +562,7 @@ class TelegramStorage {
         const lote = ids.slice(i, i + 100);
         const msgs = await this.client.getMessages(this._peerDe(ref), { ids: lote });
         msgs.forEach((m) => {
-          if (m && m.media && (m.media.document || m.media.photo)) this._msgCache.set((ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + m.id, { msg: m, at: Date.now() });
+          if (m && m.media && (m.media.document || m.media.photo)) this._msgCacheSet((ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + m.id, { msg: m, at: Date.now() });
         });
       }
     }
@@ -630,7 +659,6 @@ class TelegramStorage {
     const p = path.join(tmpDir, INDEX_FILE_NAME);
     fs.writeFileSync(p, JSON.stringify(json));
     const { msgId } = await this.uploadFile(p, INDEX_FILE_NAME, `${CHANNEL_MARK} индекс rev ${json.rev}`);
-    try { await this.client.invoke(new Api.messages.UpdatePinnedMessage({ peer: this.peer, id: msgId, silent: true })); } catch {}
     try { fs.unlinkSync(p); } catch {}
     return msgId;
   }
@@ -685,7 +713,7 @@ function infoMidia(msg) {
   const doc = m.document;
   if (!doc || !doc.attributes) return null;
   const at = (cls) => doc.attributes.find((a) => a instanceof cls);
-  if (at(Api.DocumentAttributeSticker) || at(Api.DocumentAttributeAnimated)) return null;
+  if (at(Api.DocumentAttributeSticker)) return null;
   const audio = at(Api.DocumentAttributeAudio);
   if (audio && audio.voice) return null;
   const video = at(Api.DocumentAttributeVideo);

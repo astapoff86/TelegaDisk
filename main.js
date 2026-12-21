@@ -6,6 +6,7 @@ const { Engine } = require('./src/engine');
 const { spawn } = require('child_process');
 const { winfspInstalled } = require('./src/mount');
 const { lerChaveEmbutida } = require('./src/chave-api');
+const { showForegroundMessageBox } = require('./src/foreground-dialog');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
@@ -57,6 +58,13 @@ function saveConfig(cfg) {
   const tmp = configFile + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(out, null, 2));
   fs.renameSync(tmp, configFile);
+}
+
+function clearLocalUsageData() {
+  for (const entry of fs.readdirSync(dataDir, { withFileTypes: true })) {
+    if (entry.name === path.basename(configFile)) continue;
+    fs.rmSync(path.join(dataDir, entry.name), { recursive: true, force: true });
+  }
 }
 
 let win = null;
@@ -193,7 +201,7 @@ async function doMount(letter) {
 async function quitApp() {
   const busy = engine && ((engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo')) || engine.backups.rodando);
   if (busy) {
-    const r = await dialog.showMessageBox(win, {
+    const r = await showForegroundMessageBox(dialog, win, {
       type: 'warning', buttons: ['Подождать', 'Выйти всё равно'], defaultId: 0, cancelId: 0,
       title: 'Выполняется передача файлов',
       message: 'Сейчас отправляются файлы в Telegram. Если выйти сейчас, незавершённые файлы придётся отправить повторно.',
@@ -221,7 +229,7 @@ app.whenReady().then(async () => {
     dataDir, rclonePath, config,
     saveConfig: (c) => { config = c; saveConfig(c); },
     confirmDelete: async ({ path: filePath, count }) => {
-      const result = await dialog.showMessageBox(win, {
+      const result = await showForegroundMessageBox(dialog, win, {
         type: 'warning',
         buttons: ['Удалить безвозвратно', 'Отмена'],
         defaultId: 1,
@@ -306,10 +314,13 @@ ipcMain.handle('mostrarItemDisco', wrap((p) => {
 ipcMain.handle('letras', wrap(() => engine.refreshLetters()));
 ipcMain.handle('backup', wrap(() => engine.backupNow()));
 ipcMain.handle('conversas', wrap(() => engine.listarConversas()));
+ipcMain.handle('listarMedia', wrap(() => engine.listarMedia()));
+ipcMain.handle('createMediaUrl', wrap((filePath) => engine.createMediaUrl(filePath)));
 ipcMain.handle('salvarSync', wrap((o) => engine.salvarSync(o)));
 ipcMain.handle('configurarDestinoConversa', wrap((key, enabled) => engine.configurarDestinoConversa(key, enabled)));
 ipcMain.handle('sincronizar', wrap(() => { engine.sincronizar().catch((e) => send('erro', traduz(e))); return true; }));
 ipcMain.handle('buscarMudancas', wrap(() => engine.buscarMudancas()));
+ipcMain.handle('concluirConfiguracaoSync', wrap((conversas) => engine.concluirConfiguracaoSync(conversas)));
 ipcMain.handle('reativarPasta', wrap((k) => engine.reativarPasta(k)));
 ipcMain.handle('pesquisar', wrap((o) => engine.pesquisar(o?.q, o?.cat)));
 ipcMain.handle('cofreConfigurar', wrap((o) => engine.configurarCofre(o?.password, !!o?.remember)));
@@ -369,5 +380,21 @@ ipcMain.handle('salvarOpcoes', wrap((o) => {
   if ('autoStart' in o) app.setLoginItemSettings({ openAtLogin: !!o.autoStart, path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--oculto'] });
   saveConfig(config); engine._emit(); return true;
 }));
-ipcMain.handle('sair', wrap(async () => { await engine.logout(); }));
+ipcMain.handle('sair', wrap(async () => {
+  const result = await showForegroundMessageBox(dialog, win, {
+    type: 'warning',
+    buttons: ['Выйти и закрыть', 'Отмена'],
+    defaultId: 1,
+    cancelId: 1,
+    title: 'Выход из аккаунта',
+    message: 'Выйти из Telegram и закрыть ТелегаДиск?',
+    detail: 'Локальная сессия, журнал, кэш и индекс будут удалены. Файлы в Telegram и настройки приложения сохранятся. Для следующего входа потребуется снова авторизоваться в Telegram.',
+  });
+  if (result.response !== 0) return false;
+  await engine.logout();
+  clearLocalUsageData();
+  quitting = true;
+  app.quit();
+  return true;
+}));
 ipcMain.handle('abrirDados', wrap(() => shell.openPath(dataDir)));

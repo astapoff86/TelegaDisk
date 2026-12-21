@@ -48,6 +48,14 @@ let qrStarted = false;
 let searchCat = 'Все';
 let searchTimer = null;
 let loadedChats = null;
+let syncSetupOpened = false;
+let syncSetupChats = [];
+let mediaItems = [];
+let currentMusicIndex = -1;
+let musicLoaded = false;
+let mediaRequestId = 0;
+let mediaShuffle = false;
+let mediaRepeat = 'off';
 const previewCache = new Map();
 let previewTimer = null;
 let previewToken = 0;
@@ -143,6 +151,211 @@ async function run(btn, fn) {
   }
 }
 
+function drawSyncSetupList() {
+  const query = ($('sync-setup-search').value || '').trim().toLowerCase();
+  const chats = syncSetupChats.filter((chat) => chat.title.toLowerCase().includes(query));
+  const box = $('sync-setup-list');
+  if (!chats.length) {
+    box.innerHTML = `<div class="list-empty">${syncSetupChats.length ? 'Чаты не найдены.' : 'Список пуст.'}</div>`;
+    return;
+  }
+  box.innerHTML = chats.map((chat) => `<label class="sync-setup-row">
+    <input type="checkbox" class="win-check" data-sync-setup-key="${escHtml(chat.key)}" ${chat.on ? 'checked' : ''}>
+    <span>${escHtml(chat.title)} <small>${escHtml(({ salvas: 'Избранное', canal: 'Канал', grupo: 'Группа' })[chat.kind] || chat.kind)}</small></span>
+  </label>`).join('');
+  box.querySelectorAll('[data-sync-setup-key]').forEach((checkbox) => {
+    checkbox.onchange = () => {
+      const chat = syncSetupChats.find((item) => item.key === checkbox.dataset.syncSetupKey);
+      if (chat) chat.on = checkbox.checked;
+    };
+  });
+}
+
+async function abrirConfiguracaoInicialSync() {
+  show($('sync-setup-modal'), true);
+  $('sync-setup-retry').classList.add('hidden');
+  $('sync-setup-list').innerHTML = '<div class="list-empty">Загрузка списка Telegram...</div>';
+  const chats = await run(null, () => api.conversas());
+  if (!chats) {
+    $('sync-setup-list').innerHTML = '<div class="list-empty">Не удалось загрузить список. Проверьте подключение и повторите попытку.</div>';
+    show($('sync-setup-retry'), true);
+    return;
+  }
+  syncSetupChats = chats.map((chat) => ({ ...chat, on: false }));
+  $('sync-setup-retry').classList.add('hidden');
+  drawSyncSetupList();
+}
+
+async function salvarConfiguracaoInicialSync(startSync) {
+  const button = $('sync-setup-save');
+  button.disabled = true;
+  $('sync-setup-skip').disabled = true;
+  try {
+    const result = await run(null, () => api.concluirConfiguracaoSync(syncSetupChats));
+    if (!result) return;
+    show($('sync-setup-modal'), false);
+    if (startSync && result.selected > 0) run(null, () => api.sincronizar());
+  } finally {
+    button.disabled = false;
+    $('sync-setup-skip').disabled = false;
+  }
+}
+
+$('sync-setup-search').oninput = drawSyncSetupList;
+$('sync-setup-mine').onclick = () => {
+  syncSetupChats.forEach((chat) => { chat.on = chat.kind === 'salvas' || !!chat.criador; });
+  drawSyncSetupList();
+};
+$('sync-setup-retry').onclick = abrirConfiguracaoInicialSync;
+$('sync-setup-skip').onclick = () => salvarConfiguracaoInicialSync(false);
+$('sync-setup-save').onclick = () => salvarConfiguracaoInicialSync(true);
+
+function drawMusicList() {
+  const query = ($('music-search').value || '').trim().toLowerCase();
+  const folder = $('media-folder').value;
+  const type = $('media-type').value;
+  const matches = mediaItems
+    .map((track, index) => ({ track, index }))
+    .filter(({ track }) => (!folder || track.folder === folder)
+      && (!type || track.type === type)
+      && `${track.title} ${track.chat} ${track.folder}`.toLowerCase().includes(query));
+  const box = $('music-list');
+  if (!matches.length) {
+    box.innerHTML = `<div class="list-empty">${mediaItems.length ? 'Для этих фильтров ничего не найдено.' : 'Медиафайлы в выбранных чатах не найдены. Синхронизируйте нужные чаты и обновите медиатеку.'}</div>`;
+    return;
+  }
+  box.innerHTML = matches.map(({ track, index }) => `<button class="music-track ${index === currentMusicIndex ? 'active' : ''}" data-music-index="${index}">
+    <span class="music-track-title">${escHtml(track.title)}</span>
+    <span class="music-track-meta">${({ audio: 'Аудио', video: 'Видео / GIF', image: 'Фото / GIF' })[track.type]} · ${escHtml(track.folder)} · ${escHtml(track.chat)} · ${fmtBytes(track.size)}</span>
+  </button>`).join('');
+  box.querySelectorAll('[data-music-index]').forEach((button) => {
+    button.onclick = () => playMusic(Number(button.dataset.musicIndex));
+  });
+}
+
+async function loadMusicList() {
+  const items = await run($('btn-music-refresh'), () => api.listarMedia());
+  if (!items) return;
+  mediaItems = items;
+  musicLoaded = true;
+  currentMusicIndex = -1;
+  stopCurrentMedia();
+  const folders = [...new Set(items.map((item) => item.folder))].sort((a, b) => a.localeCompare(b, 'ru', { sensitivity: 'base' }));
+  $('media-folder').innerHTML = '<option value="">Все папки</option>' + folders.map((folder) =>
+    `<option value="${escHtml(folder)}">${escHtml(folder)}</option>`).join('');
+  $('music-now').textContent = items.length
+    ? `Найдено медиафайлов: ${items.length}`
+    : 'В выбранных чатах пока нет поддерживаемых медиафайлов';
+  drawMusicList();
+}
+
+function stopCurrentMedia() {
+  mediaRequestId++;
+  $('music-audio').pause();
+  $('music-audio').removeAttribute('src');
+  $('music-audio').load();
+  $('media-video').pause();
+  $('media-video').removeAttribute('src');
+  $('media-video').load();
+  $('media-image').removeAttribute('src');
+  show($('music-audio'), false);
+  show($('media-video'), false);
+  show($('media-image'), false);
+}
+
+async function playMusic(index) {
+  const track = mediaItems[index];
+  if (!track) return;
+  const requestId = ++mediaRequestId;
+  $('music-audio').pause();
+  $('music-audio').removeAttribute('src');
+  $('music-audio').load();
+  $('media-video').pause();
+  $('media-video').removeAttribute('src');
+  $('media-video').load();
+  show($('music-audio'), false);
+  show($('media-video'), false);
+  show($('media-image'), false);
+  currentMusicIndex = index;
+  $('music-now').textContent = `${track.title} · ${track.chat}`;
+  const url = await run(null, () => api.createMediaUrl(track.path));
+  if (!url || requestId !== mediaRequestId) return;
+  if (track.type === 'audio') {
+    const player = $('music-audio');
+    player.src = url;
+    show(player, true);
+    player.play().catch((error) => showErr(`Не удалось начать воспроизведение: ${error.message || error}`));
+  } else if (track.type === 'video' && !track.title.toLowerCase().endsWith('.gif')) {
+    const player = $('media-video');
+    player.src = url;
+    show(player, true);
+    player.play().catch((error) => showErr(`Нажмите кнопку воспроизведения видео: ${error.message || error}`));
+  } else {
+    $('media-image').src = url;
+    show($('media-image'), true);
+  }
+  drawMusicList();
+}
+
+function visibleMedia() {
+  const query = ($('music-search').value || '').trim().toLowerCase();
+  const folder = $('media-folder').value;
+  const type = $('media-type').value;
+  return mediaItems.map((item, index) => ({ item, index }))
+    .filter(({ item }) => (!folder || item.folder === folder)
+      && (!type || item.type === type)
+      && `${item.title} ${item.chat} ${item.folder}`.toLowerCase().includes(query));
+}
+
+function advanceMedia(direction = 1) {
+  const list = visibleMedia();
+  if (!list.length) return;
+  const current = list.findIndex(({ index }) => index === currentMusicIndex);
+  if (mediaShuffle && direction > 0 && list.length > 1) {
+    const choices = list.filter(({ index }) => index !== currentMusicIndex);
+    playMusic(choices[Math.floor(Math.random() * choices.length)].index);
+    return;
+  }
+  const next = current < 0 ? (direction > 0 ? 0 : list.length - 1) : current + direction;
+  if (next >= list.length) {
+    if (mediaRepeat === 'all') playMusic(list[0].index);
+    return;
+  }
+  if (next < 0) {
+    if (mediaRepeat === 'all') playMusic(list[list.length - 1].index);
+    return;
+  }
+  playMusic(list[next].index);
+}
+
+$('music-search').oninput = drawMusicList;
+$('media-folder').onchange = drawMusicList;
+$('media-type').onchange = drawMusicList;
+$('btn-music-refresh').onclick = loadMusicList;
+$('btn-music-prev').onclick = () => advanceMedia(-1);
+$('btn-music-next').onclick = () => advanceMedia(1);
+$('btn-music-shuffle').onclick = (event) => {
+  mediaShuffle = !mediaShuffle;
+  event.currentTarget.textContent = `Перемешать: ${mediaShuffle ? 'вкл.' : 'выкл.'}`;
+  event.currentTarget.setAttribute('aria-pressed', String(mediaShuffle));
+};
+$('btn-music-repeat').onclick = (event) => {
+  mediaRepeat = ({ off: 'all', all: 'one', one: 'off' })[mediaRepeat];
+  event.currentTarget.dataset.mode = mediaRepeat;
+  event.currentTarget.textContent = `Повтор: ${{ off: 'выкл.', all: 'всего списка', one: 'текущего' }[mediaRepeat]}`;
+};
+$('music-audio').onended = () => {
+  if (mediaRepeat === 'one' && currentMusicIndex >= 0) playMusic(currentMusicIndex);
+  else advanceMedia(1);
+};
+$('media-video').onended = $('music-audio').onended;
+$('music-audio').onerror = () => {
+  if (currentMusicIndex >= 0 && $('music-audio').getAttribute('src')) showErr('Не удалось загрузить аудиофайл из Telegram. Проверьте подключение и повторите попытку.');
+};
+$('media-video').onerror = () => {
+  if (currentMusicIndex >= 0 && $('media-video').getAttribute('src')) showErr('Не удалось загрузить видео из Telegram. Проверьте подключение и повторите попытку.');
+};
+
 // ===================== ПЕРЕКЛЮЧЕНИЕ СТРАНИЦ =====================
 function switchPage(page) {
   activePage = page;
@@ -150,6 +363,7 @@ function switchPage(page) {
   document.querySelectorAll('.page-sec').forEach((sec) => show(sec, sec.id === `page-${page}`));
   if (page === 'search') executarPesquisa();
   if (page === 'chats' && !loadedChats) carregarConversas();
+  if (page === 'music' && !musicLoaded) loadMusicList();
   if (page === 'settings') carregarParametros();
 }
 
@@ -170,6 +384,10 @@ function render(s) {
   show($('scr-reconnect'), recon);
   show($('scr-login'), !logged && !recon);
   show($('scr-main'), logged);
+  if (logged && s.syncSetupPending && !syncSetupOpened) {
+    syncSetupOpened = true;
+    abrirConfiguracaoInicialSync();
+  }
 
   if (recon) {
     $('rec-titulo').textContent = s.semRede ? 'Ожидание подключения к сети...' : 'Подключение к Telegram...';
@@ -715,7 +933,10 @@ function desenharConversas() {
   const box = $('chat-lista');
   if (!loadedChats) return;
   const q = ($('chat-busca').value || '').trim().toLowerCase();
-  const vis = q ? loadedChats.filter((c) => c.title.toLowerCase().includes(q)) : loadedChats;
+  const vis = loadedChats.filter((c) => c.title.toLowerCase().includes(q));
+  if ($('chat-sort').value === 'title') {
+    vis.sort((a, b) => a.title.localeCompare(b.title, 'ru', { sensitivity: 'base' }));
+  }
   if (!vis.length) {
     box.innerHTML = '<div class="list-empty">Чаты не найдены.</div>';
     return;
@@ -763,6 +984,7 @@ function salvarSyncDebounced() {
 }
 
 $('chat-busca').oninput = desenharConversas;
+$('chat-sort').onchange = desenharConversas;
 $('btn-load-chats').onclick = carregarConversas;
 $('btn-mark-mine').onclick = () => {
   if (!loadedChats) return;
@@ -978,12 +1200,18 @@ $('opt-bw').onchange = (e) => api.salvarOpcoes({ bwLimitMBps: Number(e.target.va
 $('opt-mini').onchange = (e) => api.salvarOpcoes({ miniaturas: e.target.checked });
 $('btn-limpar-prev').onclick = (e) => run(e.currentTarget, () => api.limparPrevias());
 $('btn-open-datadir').onclick = () => api.abrirDados();
-$('btn-logout').onclick = (e) => {
-  if (!confirm('Выйти из аккаунта Telegram на этом компьютере? Файлы в вашем канале Telegram сохранятся.')) return;
+async function logout(e) {
   qrStarted = false;
   loadedChats = null;
-  run(e.currentTarget, () => api.sair());
-};
+  mediaItems = [];
+  musicLoaded = false;
+  currentMusicIndex = -1;
+  stopCurrentMedia();
+  show($('sync-setup-modal'), false);
+  await run(e.currentTarget, () => api.sair());
+}
+$('btn-logout').onclick = logout;
+$('btn-main-logout').onclick = logout;
 
 // ===================== ИНИЦИАЛИЗАЦИЯ =====================
 api.aoMudarEstado(render);

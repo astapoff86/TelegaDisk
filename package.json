@@ -1,7 +1,7 @@
 {
   "name": "telegadisk",
   "productName": "ТелегаДиск",
-  "version": "1.0.0",
+  "version": "1.0.6",
   "description": "ТелегаДиск — виртуальный диск в Проводнике Windows 11 на базе Telegram (AES-256, Корзина, Автобэкап, Прокси)",
   "main": "main.js",
   "author": "TelegaDisk RU (MIT)",
@@ -9,29 +9,70 @@
   "private": true,
   "scripts": {
     "start": "electron .",
+    "test": "node --test",
     "dist": "electron-builder --win portable nsis --x64",
     "dist:portable": "electron-builder --win portable --x64",
+    "dist:portable:unsigned": "electron-builder --win portable --x64 -c.win.signAndEditExecutable=false",
     "dist:dir": "electron-builder --win dir --x64"
   },
   "dependencies": {
     "big-integer": "^1.6.52",
     "qrcode": "^1.5.4",
-    "telegram": "^2.26.22"
+    "teleproto": "^1.237.0",
+    "ws": "^8.23.3"
   },
   "devDependencies": {
-    "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
+    "electron": "^45.8.1",
+    "electron-builder": "^26.18.0"
   },
   "build": {
     "appId": "ru.telegadisk.app",
     "productName": "TelegaDisk",
     "asar": true,
-    "electronLanguages": ["ru", "en-US", "uk", "de"],
-    "asarUnpack": ["node_modules/bufferutil/**", "node_modules/utf-8-validate/**"],
-    "files": ["main.js", "preload.js", "package.json", "assets/**", "renderer/**", "src/**"],
-    "extraResources": [{ "from": "vendor", "to": "vendor", "filter": ["**/*"] }],
-    "win": { "icon": "assets/icon.ico", "target": ["portable", "nsis"] },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "installerLanguages": ["ru"], "language": "1049" },
-    "portable": { "artifactName": "TelegaDisk-${version}-RU-Portable.exe" }
+    "electronLanguages": [
+      "ru",
+      "en-US",
+      "uk",
+      "de"
+    ],
+    "asarUnpack": [
+      "node_modules/bufferutil/**",
+      "node_modules/utf-8-validate/**"
+    ],
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "assets/**",
+      "renderer/**",
+      "src/**"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor",
+        "to": "vendor",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        "portable",
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerLanguages": [
+        "ru"
+      ],
+      "language": "1049"
+    },
+    "portable": {
+      "artifactName": "TelegaDisk-${version}-RU-Portable.exe"
+    }
   }
 }
