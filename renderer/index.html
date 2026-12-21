@@ -202,7 +202,7 @@
         </button>
         <button class="nav-item" data-page="music">
           <svg class="ic" viewBox="0 0 16 16"><path d="M6 12V3l8-1v9"/><circle cx="4" cy="12" r="2"/><circle cx="12" cy="11" r="2"/></svg>
-          <span>Музыка</span>
+          <span>Медиа</span>
         </button>
         <button class="nav-item" data-page="vault">
           <svg class="ic" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
@@ -396,23 +396,38 @@
         <section id="page-music" class="page-sec hidden">
           <div class="page-header">
             <div>
-              <h2 class="page-title">Музыка из Telegram</h2>
-              <p class="page-subtitle">Потоковое воспроизведение аудио из выбранных для синхронизации чатов. Файлы не скачиваются целиком заранее.</p>
+              <h2 class="page-title">Медиа из Telegram</h2>
+              <p class="page-subtitle">Слушайте аудио, смотрите видео и GIF, листайте фотографии в выбранных чатах.</p>
             </div>
-            <button class="btn" id="btn-music-refresh">Обновить список</button>
+            <button class="btn" id="btn-music-refresh">Обновить медиатеку</button>
           </div>
           <div class="w-card music-player">
-            <div class="music-now" id="music-now">Выберите аудиозапись из списка</div>
-            <audio id="music-audio" controls preload="metadata"></audio>
+            <div class="music-now" id="music-now">Выберите медиафайл из списка</div>
+            <div class="media-stage">
+              <audio id="music-audio" class="hidden" controls preload="metadata"></audio>
+              <video id="media-video" class="hidden" controls preload="metadata" playsinline></video>
+              <img id="media-image" class="hidden" alt="Просмотр фото или GIF">
+            </div>
             <div class="setting-right">
-              <button class="btn btn-sm" id="btn-music-prev">Предыдущая</button>
-              <button class="btn btn-sm" id="btn-music-next">Следующая</button>
+              <button class="btn btn-sm" id="btn-music-prev">Предыдущий</button>
+              <button class="btn btn-sm" id="btn-music-next">Следующий</button>
+              <button class="btn btn-sm" id="btn-music-shuffle" aria-pressed="false">Перемешать: выкл.</button>
+              <button class="btn btn-sm" id="btn-music-repeat" data-mode="off">Повтор: выкл.</button>
             </div>
           </div>
           <div class="w-card compact">
-            <input id="music-search" type="search" placeholder="Поиск по названию или чату..." aria-label="Поиск музыки" style="width:100%">
+            <div class="media-filters">
+              <select id="media-folder" aria-label="Папка медиатеки"><option value="">Все папки</option></select>
+              <select id="media-type" aria-label="Тип медиа">
+                <option value="">Все типы</option>
+                <option value="audio">Аудио</option>
+                <option value="video">Видео</option>
+                <option value="image">Фото и GIF</option>
+              </select>
+              <input id="music-search" type="search" placeholder="Поиск по названию, чату или папке..." aria-label="Поиск медиа" style="flex:1;min-width:180px">
+            </div>
           </div>
-          <div class="list-box" id="music-list"><div class="list-empty">Нажмите «Обновить список» для поиска аудио.</div></div>
+          <div class="list-box" id="music-list"><div class="list-empty">Нажмите «Обновить медиатеку» для поиска файлов.</div></div>
         </section>
 
         <!-- ===================== СТРАНИЦА 3: СЕЙФ AES-256-GCM ===================== -->

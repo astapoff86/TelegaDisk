@@ -13,7 +13,8 @@ const { TransferQueue } = require('../src/transfer-queue');
 const { DriveServer } = require('../src/webdav');
 const { showForegroundMessageBox } = require('../src/foreground-dialog');
 const { Engine } = require('../src/engine');
-const { TelegramStorage, montarTransport } = require('../src/telegram');
+const { TelegramStorage, montarTransport, infoMidia } = require('../src/telegram');
+const { Mounter, driveExists } = require('../src/mount');
 const { Api, HttpProxyTransport, WebProxyTransport } = require('teleproto');
 
 function tempDir() {
@@ -45,32 +46,111 @@ test('conversation sync is opt-in by default and preserves explicit selections',
   );
 });
 
-test('music library includes only audio from chats selected for sync', () => {
+test('media library filters folders and includes audio, video, and photos from selected chats', () => {
   const nodes = [
     { path: '/Telegram/Избранное/Музыка/song.mp3', type: 'file', size: 4, parts: [{ msgId: 1, chat: { type: 'self' } }] },
     { path: '/Telegram/Другой канал/Музыка/hidden.ogg', type: 'file', size: 4, parts: [{ msgId: 2, chat: { type: 'channel', id: '42' } }] },
     { path: '/Telegram/Мой канал/Документы/readme.txt', type: 'file', size: 4, parts: [{ msgId: 3, chat: { type: 'channel', id: '42' } }] },
+    { path: '/Telegram/Избранное/Видео/movie.mp4', type: 'file', size: 4, parts: [{ msgId: 4, chat: { type: 'self' } }] },
+    { path: '/Telegram/Избранное/Фото/photo.jpg', type: 'file', size: 4, parts: [{ msgId: 5, chat: { type: 'self' } }] },
+    { path: '/Сейф/secret.mp4', type: 'file', size: 4, parts: [{ msgId: 6, chat: { type: 'self' } }] },
   ];
   const engine = {
     tg: {},
-    server: { createPlaybackUrl: (filePath) => `stream:${filePath}` },
+    server: {},
     index: {
       meta: { sync: { chats: { self: { on: true, title: 'Избранное' }, c42: { on: false, title: 'Другой канал' } } } },
       nodes: new Map(nodes.map((node) => [node.path, node])),
     },
   };
 
-  assert.deepEqual(Engine.prototype.listarMusica.call(engine), [{
-    path: nodes[0].path,
-    title: 'song.mp3',
-    chat: 'Избранное',
-    size: 4,
-    mtime: 0,
-    url: `stream:${nodes[0].path}`,
-  }]);
+  assert.deepEqual(Engine.prototype.listarMedia.call(engine).map(({ path: filePath, type, folder }) => [filePath, type, folder]), [
+    [nodes[3].path, 'video', '/Telegram/Избранное/Видео'],
+    [nodes[4].path, 'image', '/Telegram/Избранное/Фото'],
+    [nodes[0].path, 'audio', '/Telegram/Избранное/Музыка'],
+  ]);
 });
 
-test('playback URLs stream audio ranges without exposing WebDAV access', async () => {
+test('changing proxy while connected verifies the Telegram session before replacing the active client', async () => {
+  const config = {
+    session: 'saved-session',
+    proxy: { enabled: false },
+    channel: { id: '1', hash: '2', title: 'ТелегаДиск' },
+  };
+  let saved = false;
+  let disconnected = false;
+  const oldClient = { async disconnect() { disconnected = true; } };
+  const candidate = {
+    async connect() {},
+    async sessaoValida() { return true; },
+    async me() { return { id: '1', name: 'Пользователь' }; },
+    async ensureChannel() { return { id: '1', hash: '2', title: 'ТелегаДиск' }; },
+    sessionString() { return 'new-session'; },
+    async disconnect() {},
+  };
+  const engine = {
+    config,
+    status: 'conectado',
+    tg: oldClient,
+    user: null,
+    server: { storage: oldClient },
+    log() {},
+    _emit() {},
+    _createClient(session, proxy) {
+      assert.equal(session, 'saved-session');
+      assert.equal(proxy.host, 'proxy.example');
+      return candidate;
+    },
+    saveConfig() { saved = true; },
+    state() { return { proxy: this.config.proxy }; },
+  };
+
+  await Engine.prototype.salvarProxy.call(engine, {
+    enabled: true,
+    type: 'socks5',
+    host: 'proxy.example',
+    port: 1080,
+  });
+
+  assert.equal(saved, true);
+  assert.equal(disconnected, true);
+  assert.equal(engine.tg, candidate);
+  assert.equal(engine.server.storage, candidate);
+  assert.equal(engine.user.name, 'Пользователь');
+  assert.equal(config.session, 'new-session');
+});
+
+test('failed proxy reconnect keeps the existing Telegram client and configuration', async () => {
+  const previousProxy = { enabled: false };
+  let candidateDisconnected = false;
+  const oldClient = { async disconnect() {} };
+  const candidate = {
+    async connect() {},
+    async sessaoValida() { return false; },
+    async disconnect() { candidateDisconnected = true; },
+  };
+  const engine = {
+    config: { session: 'saved-session', proxy: previousProxy },
+    status: 'conectado',
+    tg: oldClient,
+    server: { storage: oldClient },
+    log() {},
+    _emit() {},
+    _createClient() { return candidate; },
+    saveConfig() { assert.fail('must not save an unverified proxy'); },
+  };
+
+  await assert.rejects(
+    Engine.prototype.salvarProxy.call(engine, { enabled: true, type: 'socks5', host: 'bad.example', port: 1080 }),
+    /сессия недействительна/i,
+  );
+  assert.equal(candidateDisconnected, true);
+  assert.equal(engine.tg, oldClient);
+  assert.equal(engine.server.storage, oldClient);
+  assert.equal(engine.config.proxy, previousProxy);
+});
+
+test('media URLs stream ranges without exposing WebDAV access', async () => {
   const dir = tempDir();
   const index = new IndexStore(path.join(dir, 'index.json'));
   const server = new DriveServer({
@@ -89,7 +169,7 @@ test('playback URLs stream audio ranges without exposing WebDAV access', async (
 
   try {
     await server.listen();
-    const url = server.createPlaybackUrl('/Telegram/Music/song.mp3');
+    const url = server.createMediaUrl('/Telegram/Music/song.mp3');
     const response = await fetch(url, { headers: { Range: 'bytes=1-2' } });
     assert.equal(response.status, 206);
     assert.equal(response.headers.get('content-type'), 'audio/mpeg');
@@ -97,12 +177,45 @@ test('playback URLs stream audio ranges without exposing WebDAV access', async (
 
     const unauthorized = await fetch(`http://127.0.0.1:${server.port}/`);
     assert.equal(unauthorized.status, 401);
-    assert.throws(() => server.createPlaybackUrl('/Telegram/Music/document.txt'), /недоступен/);
+    assert.throws(() => server.createMediaUrl('/Telegram/Music/document.txt'), /недоступен/);
+    index.putFile('/Telegram/Music/preview.gif', { size: 4, parts: [{ msgId: 2, size: 4 }] });
+    const gif = await fetch(server.createMediaUrl('/Telegram/Music/preview.gif'), { headers: { Range: 'bytes=0-1' } });
+    assert.equal(gif.headers.get('content-type'), 'image/gif');
+    assert.equal(await gif.text(), 'so');
   } finally {
     await server.close();
     clearTimeout(index._saveTimer);
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('animated Telegram documents are imported for media viewing but stickers stay excluded', () => {
+  const animated = new Api.DocumentAttributeAnimated({});
+  const filename = new Api.DocumentAttributeFilename({ fileName: 'loop.gif' });
+  const gif = infoMidia({ id: 1, date: 1, media: { document: { mimeType: 'image/gif', size: 12, attributes: [animated, filename] } } });
+  assert.equal(gif.name, 'loop.gif');
+  assert.equal(gif.size, 12);
+
+  const sticker = new Api.DocumentAttributeSticker({ alt: 'x', stickerset: new Api.InputStickerSetEmpty() });
+  assert.equal(infoMidia({ id: 2, media: { document: { mimeType: 'image/webp', size: 1, attributes: [sticker] } } }), null);
+});
+
+test('drive letter probe timeout does not report a slow drive as occupied', async () => {
+  const exists = await driveExists('T', () => new Promise(() => {}), 10);
+  assert.equal(exists, false);
+});
+
+test('concurrent mount requests share one mount attempt', async () => {
+  const mounter = Object.create(Mounter.prototype);
+  let calls = 0;
+  mounter._mount = async () => {
+    calls++;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return { mode: 'rclone' };
+  };
+  const [first, second] = await Promise.all([mounter.mount({}), mounter.mount({})]);
+  assert.equal(calls, 1);
+  assert.equal(first, second);
 });
 
 test('confirmation raises a hidden app above other windows and restores its previous state', async () => {

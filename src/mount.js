@@ -12,11 +12,11 @@ function winfspInstalled() {
   return candidates.some((p) => fs.existsSync(p));
 }
 
-const driveExists = (L) => new Promise((resolve) => {
+const driveExists = (L, probe = fs.promises.access, timeoutMs = 300) => new Promise((resolve) => {
   let done = false;
   const finish = (v) => { if (!done) { done = true; clearTimeout(t); resolve(v); } };
-  const t = setTimeout(() => finish(true), 3000);
-  fs.promises.access(`${L}:\\`).then(() => finish(true), (e) => finish(e.code !== 'ENOENT'));
+  const t = setTimeout(() => finish(false), timeoutMs);
+  probe(`${L}:\\`).then(() => finish(true), (e) => finish(e.code !== 'ENOENT'));
 });
 
 async function freeLetters(skip) {
@@ -37,13 +37,20 @@ class Mounter {
     this.mode = null;
     this.letter = null;
     this.readOnly = false;
+    this._mountPromise = null;
   }
 
   _emptyConf() { const p = path.join(this.cacheDir, 'rclone-empty.conf'); if (!fs.existsSync(p)) fs.writeFileSync(p, ''); return p; }
 
   hasRclone() { return fs.existsSync(this.rclonePath); }
 
-  async mount({ letter, port, token, label, cacheSizeGB, readOnly, bwLimitMBps }) {
+  mount(options) {
+    if (this._mountPromise) return this._mountPromise;
+    this._mountPromise = this._mount(options).finally(() => { this._mountPromise = null; });
+    return this._mountPromise;
+  }
+
+  async _mount({ letter, port, token, label, cacheSizeGB, readOnly, bwLimitMBps }) {
     letter = String(letter || 'T').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'T';
     if (await driveExists(letter)) throw new Error(`Буква диска ${letter}: уже занята. Выберите другую.`);
     if (this.hasRclone() && winfspInstalled()) {
@@ -91,6 +98,15 @@ class Mounter {
     proc.stdout.on('data', onData);
     proc.stderr.on('data', onData);
     let exited = false;
+    proc.on('error', (error) => {
+      exited = true;
+      lastErr = error.message;
+      this.log('Не удалось запустить rclone:', error.message);
+      if (this.proc === proc) {
+        this.proc = null; this.mode = null; this.letter = null; this.readOnly = false;
+        if (this.onUnexpectedExit) this.onUnexpectedExit(null, error);
+      }
+    });
     proc.on('exit', (code) => {
       exited = true;
       this.log('Процесс rclone завершился с кодом', code);
@@ -107,7 +123,7 @@ class Mounter {
       }
       await sleep(500);
     }
-    this.unmount();
+    await this.unmount();
     throw new Error('Истекло время ожидания подключения диска. ' + lastErr);
   }
 

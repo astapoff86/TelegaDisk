@@ -314,7 +314,8 @@ ipcMain.handle('mostrarItemDisco', wrap((p) => {
 ipcMain.handle('letras', wrap(() => engine.refreshLetters()));
 ipcMain.handle('backup', wrap(() => engine.backupNow()));
 ipcMain.handle('conversas', wrap(() => engine.listarConversas()));
-ipcMain.handle('listarMusica', wrap(() => engine.listarMusica()));
+ipcMain.handle('listarMedia', wrap(() => engine.listarMedia()));
+ipcMain.handle('createMediaUrl', wrap((filePath) => engine.createMediaUrl(filePath)));
 ipcMain.handle('salvarSync', wrap((o) => engine.salvarSync(o)));
 ipcMain.handle('configurarDestinoConversa', wrap((key, enabled) => engine.configurarDestinoConversa(key, enabled)));
 ipcMain.handle('sincronizar', wrap(() => { engine.sincronizar().catch((e) => send('erro', traduz(e))); return true; }));

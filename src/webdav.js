@@ -30,8 +30,8 @@ const hrefOf = (p, isDir) => {
   return isDir && !enc.endsWith('/') ? enc + '/' : enc;
 };
 
-const MIME = { '.txt': 'text/plain; charset=utf-8', '.html': 'text/html', '.json': 'application/json', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mkv': 'video/x-matroska', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg', '.wav': 'audio/wav', '.flac': 'audio/flac', '.pdf': 'application/pdf', '.zip': 'application/zip' };
-const PLAYABLE_AUDIO = new Set(['.mp3', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.wav', '.flac']);
+const MIME = { '.txt': 'text/plain; charset=utf-8', '.html': 'text/html', '.json': 'application/json', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.mp4': 'video/mp4', '.mkv': 'video/x-matroska', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg', '.wav': 'audio/wav', '.flac': 'audio/flac', '.pdf': 'application/pdf', '.zip': 'application/zip' };
+const STREAMABLE_MEDIA = new Set(['.mp3', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.wav', '.flac', '.mp4', '.webm', '.gif', '.jpg', '.jpeg', '.png', '.webp', '.bmp']);
 
 const tagParte = (x) => (x.chat ? `${x.chat.type[0]}${x.chat.id || ''}.${x.msgId}` : x.msgId);
 
@@ -188,17 +188,26 @@ class DriveServer {
     });
   }
 
-  close() { return new Promise((r) => (this.server ? this.server.close(() => r()) : r())); }
+  close() {
+    if (!this.server) return Promise.resolve();
+    const server = this.server;
+    this.server = null;
+    return new Promise((resolve) => {
+      server.close(resolve);
+      if (server.closeAllConnections) server.closeAllConnections();
+    });
+  }
 
-  createPlaybackUrl(filePath) {
+  createMediaUrl(filePath) {
     const node = this.index.get(filePath);
-    if (!node || node.type !== 'file' || !PLAYABLE_AUDIO.has(path.extname(node.path).toLowerCase())) {
-      throw new Error('Аудиофайл недоступен для воспроизведения.');
+    if (!node || node.type !== 'file' || !STREAMABLE_MEDIA.has(path.extname(node.path).toLowerCase())) {
+      throw new Error('Медиафайл недоступен для воспроизведения.');
     }
     const now = Date.now();
     for (const [token, entry] of this.playbackTokens) {
       if (entry.expiresAt <= now) this.playbackTokens.delete(token);
     }
+    while (this.playbackTokens.size >= 200) this.playbackTokens.delete(this.playbackTokens.keys().next().value);
     const token = crypto.randomBytes(24).toString('hex');
     this.playbackTokens.set(token, { path: node.path, expiresAt: now + 60 * 60 * 1000 });
     return `http://127.0.0.1:${this.port}/_telegadisk-player/${token}`;

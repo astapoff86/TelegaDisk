@@ -693,7 +693,7 @@ function infoMidia(msg) {
   const doc = m.document;
   if (!doc || !doc.attributes) return null;
   const at = (cls) => doc.attributes.find((a) => a instanceof cls);
-  if (at(Api.DocumentAttributeSticker) || at(Api.DocumentAttributeAnimated)) return null;
+  if (at(Api.DocumentAttributeSticker)) return null;
   const audio = at(Api.DocumentAttributeAudio);
   if (audio && audio.voice) return null;
   const video = at(Api.DocumentAttributeVideo);

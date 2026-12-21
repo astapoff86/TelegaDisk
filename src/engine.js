@@ -44,7 +44,13 @@ function normalizaTelefone(p) {
   return '+' + d;
 }
 
-const comTempo = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('превышено время ожидания')), ms))]);
+const comTempo = (p, ms) => {
+  let timer;
+  return Promise.race([
+    p,
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('превышено время ожидания')), ms); }),
+  ]).finally(() => clearTimeout(timer));
+};
 
 class Engine {
   constructor({ dataDir, rclonePath, config, saveConfig, log, onState, confirmDelete }) {
@@ -72,7 +78,14 @@ class Engine {
     this._vaultKey = null;
     this.server = null;
     this.mounter = new Mounter({ rclonePath, cacheDir: path.join(dataDir, 'cache'), log: this.log });
-    this.mounter.onUnexpectedExit = () => { this.miniaturas.parar(); this.log('Диск был неожиданно отключён.'); this._emit(); };
+    this.mounter.onUnexpectedExit = (code, error) => {
+      this.miniaturas.parar();
+      if (this.status === 'montado') this.status = 'conectado';
+      this.log(error
+        ? `Не удалось запустить подключение диска: ${error.message}`
+        : `Процесс подключения диска завершился${code === null ? '' : ` с кодом ${code}`}. Проверьте журнал и попробуйте подключить диск снова.`);
+      this._emit();
+    };
     this.miniaturas = new Miniaturas({ dir: dataDir, index: this.index, letra: () => (this.mounter.mode === 'rclone' ? this.mounter.letter : null), log: this.log, onChange: () => this._emit() });
     this.user = null;
     this.status = this.config.session && this._api() ? 'reconectando' : 'desconectado';
@@ -170,18 +183,22 @@ class Engine {
     };
   }
 
-  _newClient(session) {
-    if (this.tg) this.tg.disconnect();
+  _createClient(session, proxy = this._proxyAtual()) {
     const k = this._api();
     if (!k) throw new Error('Ключ Telegram API не настроен.');
-    this.tg = new TelegramStorage({
+    return new TelegramStorage({
       apiId: k.apiId,
       apiHash: k.apiHash,
       session: session === undefined ? this.config.session : session,
-      proxy: this._proxyAtual(),
+      proxy,
       log: this.log,
       cacheDir: path.join(this.dataDir, 'previas'),
     });
+  }
+
+  _newClient(session) {
+    if (this.tg) this.tg.disconnect();
+    this.tg = this._createClient(session);
   }
 
   _api() {
@@ -195,13 +212,16 @@ class Engine {
   }
 
   async salvarProxy(dados) {
+    let proxy;
+    let proxyPass = this.config.proxyPass || '';
+    let proxySecret = this.config.proxySecret || this.config.proxy?.secret || '';
     if (dados && dados.link) {
       const parsed = interpretarLinkProxy(dados.link);
-      this.config.proxy = { enabled: true, type: parsed.type, host: parsed.host, port: parsed.port, user: parsed.user };
-      this.config.proxyPass = parsed.pass || '';
-      this.config.proxySecret = parsed.secret || '';
+      proxy = { enabled: true, type: parsed.type, host: parsed.host, port: parsed.port, user: parsed.user };
+      proxyPass = parsed.pass || '';
+      proxySecret = parsed.secret || '';
     } else if (!dados || !dados.enabled) {
-      this.config.proxy = { ...(this.config.proxy || {}), enabled: false };
+      proxy = { ...(this.config.proxy || {}), enabled: false };
     } else {
       const host = String(dados.host || '').trim();
       const port = Number(dados.port);
@@ -218,33 +238,55 @@ class Engine {
       if (['mtproto', 'webproxy'].includes(type) && !String(dados.secret || '').trim()) {
         throw new Error(type === 'webproxy' ? 'Для Web Proxy укажите секрет relay-сервера.' : 'Для MTProto-прокси укажите Secret.');
       }
-      this.config.proxy = {
+      proxy = {
         enabled: true,
         type,
         host,
         port: type === 'webproxy' ? (port || 443) : port,
         user: String(dados.user || '').trim(),
       };
-      this.config.proxySecret = String(dados.secret || '').trim();
-      if (dados.pass !== undefined && dados.pass !== '') this.config.proxyPass = String(dados.pass);
-      else if (!dados.user) this.config.proxyPass = '';
+      proxySecret = String(dados.secret || '').trim();
+      if (dados.pass !== undefined && dados.pass !== '') proxyPass = String(dados.pass);
+      else if (!dados.user) proxyPass = '';
     }
-    this.saveConfig(this.config);
-    this.log(this.config.proxy?.enabled ? `Включён прокси (${this.config.proxy.type.toUpperCase()} ${this.config.proxy.host}:${this.config.proxy.port}).` : 'Прокси отключён (прямое подключение).');
 
     if (this.status === 'conectado' || this.status === 'montado') {
+      const oldClient = this.tg;
+      const candidate = this._createClient(this.config.session, proxy.enabled ? { ...proxy, pass: proxyPass, secret: proxySecret } : null);
       try {
-        this._newClient();
-        await comTempo(this.tg.connect(), 20000);
-        if (this.server) this.server.storage = this.tg;
-        this.log('Подключение к Telegram переключено на новые сетевые параметры.');
+        await comTempo(candidate.connect(), 20000);
+        if (!(await comTempo(candidate.sessaoValida(), 20000))) {
+          throw new Error('Сохранённая Telegram-сессия недействительна. Войдите в аккаунт заново.');
+        }
+        const user = await comTempo(candidate.me(), 20000);
+        if (this.user?.id && user.id !== this.user.id) {
+          throw new Error('Прокси подключил другой Telegram-аккаунт. Настройки не изменены.');
+        }
+        const channel = await comTempo(candidate.ensureChannel(this.config.channel), 60000);
+        this.config.proxy = proxy;
+        this.config.proxyPass = proxyPass;
+        this.config.proxySecret = proxySecret;
+        this.config.session = candidate.sessionString();
+        this.config.channel = { id: channel.id, hash: channel.hash, title: channel.title || this.config.channel?.title || 'ТелегаДиск' };
+        this.saveConfig(this.config);
+        this.tg = candidate;
+        this.user = user;
+        if (this.server) this.server.storage = candidate;
+        if (oldClient) await oldClient.disconnect().catch((error) => this.log('Не удалось закрыть старое соединение Telegram:', error.message));
+        this.log('Прокси проверен: Telegram подключён, сессия и канал хранилища восстановлены.');
       } catch (e) {
-        this.log('Не удалось подключиться через новые настройки прокси:', e.message);
-        throw e;
+        await candidate.disconnect().catch(() => {});
+        this.log('Не удалось подключиться через новые настройки прокси; прежнее соединение оставлено без изменений:', e.message);
+        throw new Error(`Прокси не подключён к Telegram: ${e.message}`);
       }
     } else {
+      this.config.proxy = proxy;
+      this.config.proxyPass = proxyPass;
+      this.config.proxySecret = proxySecret;
+      this.saveConfig(this.config);
       this._reiniciarConexaoLogin();
     }
+    this.log(proxy.enabled ? `Прокси настроен (${proxy.type.toUpperCase()} ${proxy.host}:${proxy.port}).` : 'Прокси отключён.');
     this._emit();
     return this.state().proxy;
   }
@@ -771,30 +813,41 @@ class Engine {
     return lista;
   }
 
-  listarMusica() {
+  listarMedia() {
     if (!this.tg || !this.server) throw new Error('Сначала войдите в аккаунт Telegram.');
     const chats = this.index.meta.sync?.chats || {};
-    const tracks = [];
+    const media = [];
+    const audio = new Set(['.mp3', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.wav', '.flac']);
+    const video = new Set(['.mp4', '.webm']);
+    const image = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp']);
     for (const node of this.index.nodes.values()) {
       if (node.type !== 'file' || dentroDoCofre(node.path)) continue;
       const ext = path.extname(node.path).toLowerCase();
-      if (!['.mp3', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.wav', '.flac'].includes(ext)) continue;
+      const type = audio.has(ext) ? 'audio' : video.has(ext) ? 'video' : image.has(ext) ? 'image' : null;
+      if (!type) continue;
       const source = (node.parts || []).find((part) => part.chat);
       if (!source) continue;
       const ref = source.chat;
       const key = ref.type === 'self' ? 'self' : (ref.type === 'channel' ? 'c' : ref.type === 'chat' ? 'g' : 'u') + ref.id;
       const chat = chats[key];
       if (!chat?.on) continue;
-      tracks.push({
+      media.push({
         path: node.path,
         title: baseOf(node.path),
+        folder: parentOf(node.path),
         chat: chat.title || 'Telegram',
+        type,
         size: node.size || 0,
         mtime: node.mtime || 0,
-        url: this.server.createPlaybackUrl(node.path),
       });
     }
-    return tracks.sort((a, b) => a.title.localeCompare(b.title, 'ru', { sensitivity: 'base' }));
+    return media.sort((a, b) => a.title.localeCompare(b.title, 'ru', { sensitivity: 'base' }));
+  }
+
+  createMediaUrl(filePath) {
+    const file = this.listarMedia().find((item) => item.path === filePath);
+    if (!file) throw new Error('Медиафайл не найден среди выбранных чатов.');
+    return this.server.createMediaUrl(filePath);
   }
 
   concluirConfiguracaoSync(conversas) {
