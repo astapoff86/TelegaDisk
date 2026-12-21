@@ -49,7 +49,7 @@ function decifrarJson(key, b64) {
 
 function criarCofre(password) {
   const pw = String(password || '');
-  if (pw.length < 4) throw new Error('Мастер-пароль должен содержать минимум 4 символа.');
+  if (pw.length < 8) throw new Error('Мастер-пароль должен содержать минимум 8 символов. Рекомендуется 12+ для надёжной защиты.');
   const salt = crypto.randomBytes(SALT_LEN);
   const key = derivarChaveMestra(pw, salt);
   const meta = {

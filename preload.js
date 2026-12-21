@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('api', {
   letras: call('letras'),
   backup: call('backup'),
   conversas: call('conversas'),
+  configurarDestinoConversa: call('configurarDestinoConversa'),
   listarMedia: call('listarMedia'),
   createMediaUrl: call('createMediaUrl'),
   salvarSync: call('salvarSync'),

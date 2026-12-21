@@ -1101,6 +1101,13 @@ class Engine {
     this.saveConfig(this.config);
     try { fs.rmSync(path.join(this.dataDir, 'indice.json'), { force: true }); } catch {}
     try { fs.rmSync(this._arqBase(), { force: true }); } catch {}
+    for (const sub of ['cache', 'temp', 'previas']) {
+      try { fs.rmSync(path.join(this.dataDir, sub), { recursive: true, force: true }); } catch {}
+    }
+    for (const lf of ['telegadisk.log', 'telegadisk.log.1']) {
+      try { fs.rmSync(path.join(this.dataDir, lf), { force: true }); } catch {}
+    }
+    this.logLines = [];
     this._vaultKey = null;
     this.index.vaultKey = null;
     this.index._reset();

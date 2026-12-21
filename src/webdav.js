@@ -33,7 +33,7 @@ const hrefOf = (p, isDir) => {
 const MIME = { '.txt': 'text/plain; charset=utf-8', '.html': 'text/html', '.json': 'application/json', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.mp4': 'video/mp4', '.mkv': 'video/x-matroska', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg', '.wav': 'audio/wav', '.flac': 'audio/flac', '.pdf': 'application/pdf', '.zip': 'application/zip' };
 const STREAMABLE_MEDIA = new Set(['.mp3', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.wav', '.flac', '.mp4', '.webm', '.gif', '.jpg', '.jpeg', '.png', '.webp', '.bmp']);
 
-const tagParte = (x) => (x.chat ? `${x.chat.type[0]}${x.chat.id || ''}.${x.msgId}` : x.msgId);
+const etagParte = (x) => (x.chat ? `${x.chat.type[0]}${x.chat.id || ''}.${x.msgId}` : x.msgId);
 
 class DriveServer {
   constructor({ index, storage, tmpDir, token, log, onActivity, ganchos, opcoes }) {
@@ -176,8 +176,8 @@ class DriveServer {
   listen(port = 0) {
     return new Promise((resolve, reject) => {
       this.server = http.createServer((req, res) => this._handle(req, res).catch((e) => this._fail(res, e)));
-      this.server.requestTimeout = 0;
-      this.server.headersTimeout = 60000;
+      this.server.requestTimeout = 600000; // 10 минут — достаточно для больших файлов
+      this.server.headersTimeout = 62000;
       this.server.keepAliveTimeout = 30000;
       this.server.on('error', reject);
       this.server.listen(port, '127.0.0.1', () => {
@@ -335,7 +335,7 @@ class DriveServer {
       }
     } else {
       const ext = path.extname(node.path).toLowerCase();
-      props += `<D:resourcetype/><D:getcontentlength>${node.size || 0}</D:getcontentlength><D:getcontenttype>${MIME[ext] || 'application/octet-stream'}</D:getcontenttype><D:getetag>"${(node.parts || []).map(tagParte).join('-')}-${node.size}"</D:getetag>`;
+      props += `<D:resourcetype/><D:getcontentlength>${node.size || 0}</D:getcontentlength><D:getcontenttype>${MIME[ext] || 'application/octet-stream'}</D:getcontenttype><D:getetag>"${(node.parts || []).map(etagParte).join('-')}-${node.size}"</D:getetag>`;
     }
     props += '<D:supportedlock><D:lockentry><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockentry></D:supportedlock>';
     return `<D:response><D:href>${esc(hrefOf(node.path, isDir))}</D:href><D:propstat><D:prop>${props}</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`;
@@ -412,7 +412,7 @@ class DriveServer {
       'Content-Length': size === 0 ? 0 : end - start + 1,
       'Accept-Ranges': 'bytes',
       'Last-Modified': new Date(node.mtime).toUTCString(),
-      ETag: `"${(node.parts || []).map(tagParte).join('-')}-${size}"`,
+      ETag: `"${(node.parts || []).map(etagParte).join('-')}-${size}"`,
     };
     if (status === 206) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
     res.writeHead(status, headers);
